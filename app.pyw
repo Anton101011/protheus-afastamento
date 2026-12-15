@@ -98,11 +98,19 @@ Os resultados ficam no localStorage do navegador (não são compartilhados entre
 }
 
 
+def default_lang():
+    """第一次打开：系统是中文 → 中文，葡语 → 葡语，其他 → 英语"""
+    import locale
+    loc = (locale.getlocale()[0] or '').lower()
+    return 'zh' if loc.startswith(('zh', 'chinese')) else 'pt' if loc.startswith(('pt', 'portuguese')) else 'en'
+
+
 def load_cfg():
+    base = {'lang': default_lang(), 'xlsx': ''}
     try:
-        return {'lang': 'zh', 'xlsx': '', **json.loads(CFG.read_text(encoding='utf-8'))}
+        return {**base, **json.loads(CFG.read_text(encoding='utf-8'))}
     except Exception:
-        return {'lang': 'zh', 'xlsx': ''}
+        return base
 
 
 def save_cfg(cfg):

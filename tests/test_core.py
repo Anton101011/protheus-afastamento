@@ -91,3 +91,18 @@ def test_writeback(xlsx, tmp_path):
 def test_bad_json(xlsx):
     with pytest.raises(Exception):
         core.writeback(xlsx, 'hello', 'zh')
+
+
+def test_split_and_writeback(xlsx, tmp_path):
+    parts = core.split_xlsx(xlsx, [('A', 1), ('B', None)], tmp_path)
+    assert [(n, k, a, b) for n, _, k, a, b in parts] == [('A', 1, 2, 2), ('B', 2, 3, 5)]
+    pb = parts[1][1]
+    d = core.read_xlsx(pb)
+    assert [x['r'] for x in d] == [3, 5] and d[1]['reg'] == '000104'      # 原总表行号
+    assert openpyxl.load_workbook(pb).sheetnames == ['Lançamentos', 'Execução']
+    text = json.dumps({'results': {'5': {'status': 'ok', 'det': 'd5', 't': ''}, '2': {'status': 'ok', 'det': 'not mine', 't': ''}}})
+    out, stats = core.writeback(pb, text, 'zh')
+    ws = openpyxl.load_workbook(out)['Lançamentos']
+    head = [c.value for c in ws[1]]
+    assert ws.cell(4, head.index('Resultado TOTVS') + 1).value == '✅ 成功'    # 第 5 行在拆分文件里是第 4 行
+    assert stats == {'✅ 成功': 1}

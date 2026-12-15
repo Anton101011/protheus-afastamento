@@ -10,6 +10,7 @@ from openpyxl.styles import PatternFill
 
 HERE = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 SHEET = 'Lançamentos'
+ORIG = 'Linha original'
 COLS = ['Lote', 'Matrícula', 'Colaborador', 'Código Ausência', 'Data Afastamento', 'Dias', 'Data Fim', 'CID', 'Status']
 
 # 状态码 → 三语文字（和 afast_template.js 里的 ST / CK 一致）
@@ -39,12 +40,13 @@ def read_xlsx(path):
     if miss:
         raise ValueError('missing columns: ' + ', '.join(miss))
     ix = {k: head.index(k) for k in COLS}
+    orig = head.index(ORIG) if ORIG in head else None   # 拆分后的文件：行号用原总表的行号
     data = []
     for r, row in enumerate(rows, start=2):
         if str(row[ix['Status']] or '').strip() != 'PRONTO':
             continue
         data.append({
-            'r': r, 'lote': row[ix['Lote']], 'reg': str(row[ix['Matrícula']]).strip().zfill(6),
+            'r': int(row[orig]) if orig is not None else r, 'lote': row[ix['Lote']], 'reg': str(row[ix['Matrícula']]).strip().zfill(6),
             'nome': str(row[ix['Colaborador']] or '').strip(), 'aus': str(row[ix['Código Ausência']]).strip().zfill(3),
             'ini': iso(row[ix['Data Afastamento']]), 'fim': iso(row[ix['Data Fim']]), 'dias': int(row[ix['Dias']]),
             'cid': str(row[ix['CID']] or '').strip().upper(),
@@ -100,10 +102,14 @@ def writeback(xlsx, text, lang='pt', out=None):
         head.append(name)
         ws.cell(1, len(head), name)
         return len(head)
+    oc = head.index(ORIG) + 1 if ORIG in head else None
+    row_of = {int(ws.cell(i, oc).value): i for i in range(2, ws.max_row + 1) if ws.cell(i, oc).value} if oc else None
+    keys = sorted(k for k in set(res) | set(chk) if row_of is None or k in row_of)
     c_res, c_det, c_chk, c_cdet = (col_of(n) for n in ('Resultado TOTVS', 'Detalhe TOTVS', 'Conferência', 'Detalhe conferência'))
     stats = {}
-    for r in sorted(set(res) | set(chk)):
-        v, c = res.get(r), chk.get(r)
+    for k in keys:
+        r = row_of[k] if row_of else k
+        v, c = res.get(k), chk.get(k)
         if v:
             lab = ST.get(v['status'], (v['status'],) * 3)[li]
             ws.cell(r, c_res, lab)
@@ -120,13 +126,47 @@ def writeback(xlsx, text, lang='pt', out=None):
     ex = wb['Execução'] if 'Execução' in wb.sheetnames else wb.create_sheet('Execução')
     ex.delete_rows(1, ex.max_row)
     ex.append(['Lote', 'Matrícula', 'Colaborador', 'Status', 'Detalhe', 'Data/hora', 'Linha', 'Conferência', 'Detalhe conferência', 'Data/hora conferência'])
-    for r in sorted(set(res) | set(chk)):
-        v, c = res.get(r) or {}, chk.get(r) or {}
+    for k in keys:
+        r = row_of[k] if row_of else k
+        v, c = res.get(k) or {}, chk.get(k) or {}
         ex.append([ws.cell(r, ix['Lote']).value, ws.cell(r, ix['Matrícula']).value, ws.cell(r, ix['Colaborador']).value,
-                   ST.get(v.get('status'), ('',) * 3)[li] if v else '', v.get('det', ''), v.get('t', ''), r,
+                   ST.get(v.get('status'), ('',) * 3)[li] if v else '', v.get('det', ''), v.get('t', ''), k,
                    CK.get(c.get('st'), ('',) * 3)[li] if c else '', c.get('det', ''), c.get('t', '')])
     wb.save(out)
     return out, stats
+
+
+def split_xlsx(src, parts, outdir):
+    """按 PRONTO 记录顺序切成几份：parts = [(名字, 条数或 None=剩余), …]。
+    每份复制原文件（保留格式），「Lançamentos」只留自己的行，末尾加「Linha original」列（原总表行号）。
+    返回 [(名字, 文件, 条数, 第一行, 最后一行)]。"""
+    data = read_xlsx(src)
+    out, i = [], 0
+    for name, n in parts:
+        chunk = data[i:i + n] if n else data[i:]
+        i += len(chunk)
+        if not chunk:
+            continue
+        a, b = chunk[0]['r'], chunk[-1]['r']
+        p = Path(outdir) / f'{Path(src).stem}_{name}_{len(chunk)}.xlsx'
+        shutil.copyfile(src, p)
+        wb = openpyxl.load_workbook(p)
+        for sn in wb.sheetnames:
+            if sn not in (SHEET, 'Execução'):
+                del wb[sn]
+        ws = wb[SHEET]
+        oc = ws.max_column + 1
+        ws.cell(1, oc, ORIG)
+        for r in range(2, ws.max_row + 1):
+            ws.cell(r, oc, r)
+        last = ws.max_row
+        if b < last:
+            ws.delete_rows(b + 1, last - b)
+        if a > 2:
+            ws.delete_rows(2, a - 2)
+        wb.save(p)
+        out.append((name, p, len(chunk), a, b))
+    return out
 
 
 if __name__ == '__main__':   # python afast_core.py <xlsx> <out.js> [zh|en|pt]
