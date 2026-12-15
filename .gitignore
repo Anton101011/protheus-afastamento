@@ -1,0 +1,12 @@
+__pycache__/
+build/
+dist/
+*.spec
+.pytest_cache/
+# 含真实员工数据的生成脚本 / 测试脚本 —— 永不提交 · real data, never commit
+afast_full_*.js
+afast_test.js
+probe_days.js
+*.xlsx
+*.txt
+PROJECT_NOTES.local.md

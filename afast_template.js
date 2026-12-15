@@ -1,0 +1,479 @@
+// Protheus Leave File (Afastamentos) — auto-fill  v6   ·  中文 / English / Português
+// 每条记录 · Each record · Cada registro:
+//   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
+//   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
+// 用法 · Usage · Uso (console, Leave File main page):
+//   await __a.start({ rows: [3] }) / ({ limit: 10 }) / ({ lote: 1 }) / ({ from: 2, to: 50 }) / ()
+//   await __a.check() / ({ from: 2, to: 13 })     只看不改 · read-only · só confere
+//   __a.stop()   __a.summary()   copy(__a.report())   copy(__a.json())  → 桌面工具反写 Excel · write back · gravar no Excel
+(() => {
+  const DATA = /*__DATA__*/[];   // {r, lote, reg, nome, aus, ini, fim, dias, cid}
+  const LANG = '/*__LANG__*/zh'.replace(/^\/\*__LANG__\*\//, '');
+  const T = (zh, en, pt) => ({ zh, en, pt })[LANG] ?? zh;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const txt = (e) => (e?.innerText || e?.textContent || '').trim().replace(/\s+/g, ' ');
+  const deepAll = (root = document, out = []) => { for (const e of root.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) deepAll(e.shadowRoot, out); } return out; };
+  const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+  const heads = (g) => [...(g.shadowRoot?.querySelectorAll('thead th') || [])].map(txt);
+  const waitFor = async (fn, ms, step = 200) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await sleep(step); } };
+  const norm = (s) => (s || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const L = (...a) => console.log('[a]', ...a);
+  class Stop extends Error {}
+
+  const fire = (el, type, detail = 1) => { const b = el.getBoundingClientRect();
+    el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, detail,
+      clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, button: 0, buttons: type === 'mousedown' ? 1 : 0 })); };
+  const click1 = (el) => { fire(el, 'mousedown'); fire(el, 'mouseup'); fire(el, 'click'); };
+  const dbl = (el) => { click1(el); fire(el, 'mousedown', 2); fire(el, 'mouseup', 2); fire(el, 'click', 2); fire(el, 'dblclick', 2); };
+  const KC = { Enter: 13, ArrowDown: 40, PageDown: 34, PageUp: 33, F3: 114 };
+  const key = (el, k) => { for (const t of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(t, { key: k, code: k, keyCode: KC[k], which: KC[k], bubbles: true, cancelable: true, composed: true })); };
+  const cap = (el) => (el.getAttribute('caption') || '').replace(/<[^>]+>/g, '').trim();
+  const button = (re) => deepAll().filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => re.test(cap(x) || txt(x)));
+  const inner = (b) => b.shadowRoot?.querySelector('button') || b;
+
+  // ---------- 弹窗 popups：最里层、看得见、没被挡住、有文字的 wa-dialog ----------
+  const dialogs = () => deepAll().filter((x) => x.tagName === 'WA-DIALOG' && vis(x));
+  const leaf = () => { const ds = dialogs(); return ds.filter((x) => { const s = new Set(deepAll(x)); return !ds.some((y) => y !== x && s.has(y)); }); };
+  const dlgText = (d) => deepAll(d).filter((x) => x.shadowRoot || !x.children.length).map((x) => txt(x.shadowRoot || x)).join(' ').replace(/\s+/g, ' ').slice(0, 300);
+  const popup = () => leaf().find((d) => !d.hasAttribute('blocked') && !deepAll(d).some((x) => x.tagName === 'WA-TGRID') && /[A-Za-z]{3}/.test(dlgText(d)));
+
+  // ---------- 主页面 main page ----------
+  const mainGrid = () => deepAll().filter((x) => x.tagName === 'WA-TGRID' && vis(x)).find((g) => { const h = heads(g); return h.includes('Registration') && h.includes('Name'); });
+  const mainRows = () => { const g = mainGrid(); if (!g) return []; const h = heads(g);
+    return [...g.shadowRoot.querySelectorAll('tbody tr')].map((tr) => {
+      const st = [...tr.querySelectorAll('[style*="url"]'), ...tr.querySelectorAll('img')].map((e) => (e.getAttribute('style') || '') + ' ' + (e.getAttribute('src') || '')).join(' ');
+      return { tr, reg: txt(tr.children[h.indexOf('Registration')]), branch: txt(tr.children[h.indexOf('Branch')]), name: txt(tr.children[h.indexOf('Name')]),
+        legend: (st.match(/([\w-]+)\.(png|gif|svg)/i) || [])[1] || '' };
+    }).filter((r) => r.reg); };
+  const searchParts = () => {
+    const tis = deepAll().filter((x) => x.tagName === 'WA-TEXT-INPUT' && x.shadowRoot?.querySelector('input') && vis(x));
+    const gb = mainGrid()?.getBoundingClientRect();
+    const h = tis.find((x) => /^(Search|Pesquis\w*) \(/i.test(x.shadowRoot.querySelector('input').placeholder || '')) ||
+      (gb && tis.find((x) => { const b = x.getBoundingClientRect(); return b.bottom <= gb.top + 5 && gb.top - b.bottom < 80 && b.left > gb.left + gb.width / 2; }));
+    const el = h?.shadowRoot.querySelector('input');
+    const btn = h?.querySelector('button.button-image');
+    return { h, el, btn };
+  };
+  // 页面被锁（服务器处理中）时点击会被丢掉 "blocked by window" → 先等解锁
+  async function mainIdle(ms = 15000) {
+    const t0 = Date.now(); await sleep(300);
+    while (Date.now() - t0 < ms) { const g = mainGrid(), dg = g && dialogOf(g); if (dg && !dg.hasAttribute('blocked') && !popup()) break; await sleep(150); }
+    await sleep(500);
+  }
+  async function search(reg) {
+    const only = () => { const rs = mainRows(); return rs.length && rs.every((r) => r.reg === reg); };
+    const now_ = () => mainRows().map((r) => r.reg).join(',') || T('空', 'empty', 'vazio');
+    for (let i = 1; i <= 3; i++) {
+      await mainIdle();
+      const { h, el, btn } = searchParts();
+      if (!el || !btn) throw new Stop(T('没找到搜索框或放大镜（是不是在 Leave File 主页面？）', 'Search box not found (are you on the Leave File main page?)', 'Campo de pesquisa não encontrado (está na tela principal do Leave File?)'));
+      if (!/Registration|Matr/i.test(el.placeholder)) throw new Stop(T(`搜索框现在按「${el.placeholder}」搜，请点搜索框左边 ||| 改成 Registration`, `Search box is set to "${el.placeholder}"; click ||| at its left and choose Registration`, `A pesquisa está por "${el.placeholder}"; clique em ||| à esquerda e escolha Registration/Matrícula`));
+      el.focus();
+      try { h.value = reg; } catch (e) { /* ignore */ }
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, reg);
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      btn.focus();
+      await waitFor(() => el.value !== reg && norm(el.value) === reg, 3000);
+      await sleep(300);
+      if (norm(el.value) === reg) {
+        btn.click();
+        if (await waitFor(only, 10000, 250)) { await sleep(800); if (only()) return mainRows(); }
+      }
+      if (i < 3) L(T(`  搜索 ${reg} 后列表还是「${now_()}」，第 ${i + 1} 次重搜`, `  after searching ${reg} the list still shows "${now_()}", retry ${i + 1}`, `  após pesquisar ${reg} a lista ainda mostra "${now_()}", tentativa ${i + 1}`));
+    }
+    throw new Stop(T(`搜索 ${reg} 3 次，列表里都没有只出现这个工号（现在是：${now_()}；可能系统里没有这个人）`, `searched ${reg} 3 times, the list never showed only this registration (now: ${now_()}; maybe not in the system)`, `pesquisou ${reg} 3 vezes e a lista não mostrou só esta matrícula (agora: ${now_()}; talvez não exista no sistema)`));
+  }
+  // 绿色 = 在职（选它）；紫/粉 = 转岗前的旧记录（不选）
+  const isOld = (lg) => /pink|violet|violeta|roxo|purple|lilas/i.test(lg);
+
+  // ---------- 维护页 maintenance grid ----------
+  const mGrid = () => deepAll().filter((x) => /^WA-(TGRID|TGETDADOS)$/.test(x.tagName) && vis(x)).find((g) => heads(g).includes('Absence Code'));
+  const col = (name) => heads(mGrid()).indexOf(name);
+  const mRows = () => [...mGrid().shadowRoot.querySelectorAll('tbody tr')].filter((tr) => /^\d{3}$/.test(txt(tr.children[col('Sequence')])));
+  const cellOf = (seq, name) => mRows().find((tr) => txt(tr.children[col('Sequence')]) === seq)?.children[col(name)];
+  const cellTxt = (seq, name) => txt(cellOf(seq, name));
+  const scroller = () => mGrid().shadowRoot.querySelector('.horizontal-scroll') || mGrid();
+  const dialogOf = (el) => { for (let e = el; e; e = e.parentNode || e.host) if (e.tagName === 'WA-DIALOG') return e; return null; };
+  async function mIdle(ms = 15000) {
+    const t0 = Date.now(); await sleep(300);
+    while (Date.now() - t0 < ms) { const dg = mGrid() && dialogOf(mGrid()); if (dg && !dg.hasAttribute('blocked')) break; await sleep(150); }
+    await sleep(300);
+  }
+  async function openEditor(seq, name) {
+    for (let i = 1; i <= 3; i++) {
+      await mIdle();
+      let cell = cellOf(seq, name);
+      if (!cell) return null;
+      try { cell.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { /* ignore */ }
+      await sleep(300);
+      click1(cell); await mIdle();
+      cell = cellOf(seq, name); dbl(cell);
+      const cb = cell.getBoundingClientRect();
+      const find = () => deepAll().filter((x) => x.tagName === 'INPUT' && vis(x)).find((x) => {
+        const b = x.getBoundingClientRect(); return Math.abs(b.top - cb.top) < 25 && b.left < cb.right && b.right > cb.left; });
+      let ed = await waitFor(find, 3000);
+      if (!ed) { L(T(`  ${name}：双击没打开输入框，改按 Enter`, `  ${name}: double-click opened no editor, pressing Enter`, `  ${name}: duplo clique não abriu o campo, tentando Enter`)); await mIdle(); key(scroller(), 'Enter'); ed = await waitFor(find, 4000); }
+      if (ed) return ed;
+      if (i < 3) L(T(`  ${name}：还是没打开，第 ${i + 1} 次重试`, `  ${name}: still closed, retry ${i + 1}`, `  ${name}: ainda fechado, tentativa ${i + 1}`));
+    }
+    return null;
+  }
+  // v = 输入框显示值；hv = 组件内部值（日期组件内部是 DD/MM/YYYY，显示是 MM/DD/YYYY）
+  async function typeInto(ed, v, hv = v) {
+    ed.focus();
+    const host = ed.getRootNode().host;
+    try { if (host && hv !== null) host.value = hv; } catch (e) { /* ignore */ }
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(ed, v);
+    ed.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    ed.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    await sleep(200);
+    L(`  ${v} → input「${ed.value}」/ component「${host?.value ?? '-'}」→ Enter`);
+    key(ed, 'Enter');
+  }
+  // 数字格：只有组件自己的 selectAll + insertKey 能写进去
+  async function typeNum(ed, v) {
+    const host = ed.getRootNode().host;
+    if (typeof host?.insertKey !== 'function') throw new Stop(T('数字框组件没有 insertKey 方法', 'number field has no insertKey method', 'campo numérico sem método insertKey'));
+    ed.focus(); await sleep(150);
+    host.selectAll?.(); await sleep(100);
+    for (const ch of v) { host.insertKey(ch); await sleep(80); }
+    await sleep(300);
+    const hv = String(host.value ?? '').trim();
+    if (ed.value.trim() !== v || hv !== v) throw new Stop(T(`天数框里是「${ed.value}」/ 组件「${hv}」，不是 ${v}，没按 Enter`, `Days field shows "${ed.value}" / component "${hv}", not ${v}; Enter not pressed`, `Campo Dias mostra "${ed.value}" / componente "${hv}", não ${v}; Enter não pressionado`));
+    L(`  ${v} → input「${ed.value.trim()}」/ component「${hv}」→ Enter`);
+    key(ed, 'Enter');
+  }
+  async function setCell(seq, name, v, check, onPopup, hv = v) {
+    const ed = await openEditor(seq, name);
+    if (!ed) throw new Stop(T(`${name}：双击后没出现输入框`, `${name}: no editor after double-click`, `${name}: campo não abriu após duplo clique`));
+    if (hv === 'num') await typeNum(ed, v); else await typeInto(ed, v, hv);
+    const t0 = Date.now();
+    while (Date.now() - t0 < 10000) {
+      await sleep(300);
+      const p = popup();
+      if (p) { await sleep(500); if (!(await onPopup(p))) throw new Stop(T(`${name}=${v} 后出现不认识的弹窗，已停止（没动它）：`, `${name}=${v}: unknown popup, stopped (left untouched): `, `${name}=${v}: janela desconhecida, parado (sem clicar): `) + dlgText(p)); continue; }
+      if (check(cellTxt(seq, name))) return;
+    }
+    throw new Stop(T(`${name} 写入后显示「${cellTxt(seq, name)}」，不是预期的 ${v}`, `${name} shows "${cellTxt(seq, name)}" instead of ${v}`, `${name} mostra "${cellTxt(seq, name)}" em vez de ${v}`));
+  }
+  const noPopup = async () => false;
+  // 关账期间提示 closed period → Yes
+  const closedYes = async (p) => {
+    if (!/closed period/i.test(dlgText(p))) return false;
+    const b = deepAll(p).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^(yes|sim)$/i.test(cap(x) || txt(x)));
+    if (!b) return false;
+    L(T('关账期间提示 → 点 Yes', 'closed period warning → Yes', 'aviso de período fechado → Sim'));
+    click1(inner(b));
+    await waitFor(() => !popup(), 6000);
+    return true;
+  };
+
+  // ---------- CID (Int.Cod.Des.)：F3 → Standard Query - ICD → 搜索 → 第一行 → OK ----------
+  const isIcd = (x) => x.tagName === 'WA-TGRID' && vis(x) && heads(x).some((h) => /^I\.?C\.?D\.?$/i.test(h));
+  const icdDlg = () => dialogs().filter((d) => deepAll(d).some(isIcd)).sort((a, b) => deepAll(a).length - deepAll(b).length)[0];
+  const icdGrid = (d) => deepAll(d).find(isIcd);
+  const icdRows = (d) => { const g = icdGrid(d), ci = heads(g).findIndex((h) => /^I\.?C\.?D\.?$/i.test(h));
+    return [...g.shadowRoot.querySelectorAll('tbody tr')].filter((tr) => vis(tr) && txt(tr.children[ci]))
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+      .map((tr) => ({ tr, code: txt(tr.children[ci]), sel: tr.classList.contains('selected-row') || tr.classList.contains('lost-selected-row') })); };
+  async function setCid(seq, cid) {
+    const ed = await openEditor(seq, 'Int.Cod.Des.');
+    if (!ed) throw new Stop(T('Int.Cod.Des.：没出现输入框', 'Int.Cod.Des.: no editor', 'Int.Cod.Des.: campo não abriu'));
+    // 放大镜点了没反应（已验证），直接在输入框按 F3（TOTVS 标准查询快捷键）
+    const f3 = () => { ed.focus(); for (const t of ['keydown', 'keyup']) ed.dispatchEvent(new KeyboardEvent(t, { key: 'F3', code: 'F3', keyCode: 114, which: 114, bubbles: true, cancelable: true, composed: true })); };
+    f3();
+    let d = await waitFor(icdDlg, 8000);
+    if (!d) { L(T('  F3 没打开 ICD 窗口，再按一次', '  F3 did not open ICD, pressing again', '  F3 não abriu a ICD, tentando de novo')); await mIdle(); f3(); d = await waitFor(icdDlg, 8000); }
+    if (!d) throw new Stop(T('按 F3 没打开 Standard Query - ICD 窗口', 'F3 did not open Standard Query - ICD', 'F3 não abriu a Consulta Padrão - ICD'));
+    await sleep(1000);
+    const tis = deepAll(d).filter((x) => x.tagName === 'WA-TEXT-INPUT' && vis(x) && x.shadowRoot?.querySelector('input'));
+    const sh = tis.find((x) => /search|pesquis/i.test(x.shadowRoot.querySelector('input').placeholder || '')) || tis.find((x) => x.querySelector('button.button-image'));
+    const sel = sh?.shadowRoot.querySelector('input');
+    const ib = sel?.getBoundingClientRect();
+    const sbtn = sh?.querySelector('button.button-image') || (ib && deepAll(d).filter((x) => x.tagName === 'BUTTON' && vis(x))
+      .find((x) => { const b = x.getBoundingClientRect(); return Math.abs(b.top - ib.top) < 25 && b.left >= ib.left + ib.width / 2 && b.left - ib.right < 40; }));
+    if (!sel) throw new Stop(T('ICD 窗口里没找到搜索框', 'no search box in the ICD window', 'campo de pesquisa não encontrado na ICD'));
+    // Excel 的 CID 不带点（B301），系统是 B30.1 → 搜索用带点的写法，比较时去掉点
+    const key3 = (c) => norm(c).replace(/\./g, '');
+    const want = key3(cid);
+    const q = want.length > 3 ? `${want.slice(0, 3)}.${want.slice(3)}` : want;
+    for (let i = 1; i <= 3; i++) {
+      sel.focus();
+      try { sh.value = q; } catch (e) { /* ignore */ }
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(sel, q);
+      sel.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      sel.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      if (sbtn) { sbtn.focus(); await sleep(1200); sbtn.click(); } else { await sleep(800); key(sel, 'Enter'); }
+      if (await waitFor(() => key3(icdRows(d)[0]?.code).startsWith(want), 6000)) break;
+      sel.focus(); key(sel, 'Enter');
+      if (await waitFor(() => key3(icdRows(d)[0]?.code).startsWith(want), 6000)) break;
+      L(T(`  ICD 搜索 ${cid} 后第一行是「${icdRows(d)[0]?.code || '空'}」，第 ${i + 1} 次重试`, `  ICD search ${cid}: first row "${icdRows(d)[0]?.code || ''}", retry ${i + 1}`, `  ICD pesquisa ${cid}: primeira linha "${icdRows(d)[0]?.code || ''}", tentativa ${i + 1}`));
+    }
+    await sleep(800);
+    const rs = icdRows(d);
+    if (!key3(rs[0]?.code).startsWith(want)) throw new Stop(T(`ICD 里搜不到 ${cid}（第一行是「${rs[0]?.code || '空'}」），没点 OK`, `${cid} not found in ICD (first row "${rs[0]?.code || ''}"), OK not clicked`, `${cid} não encontrado na ICD (primeira linha "${rs[0]?.code || ''}"), OK não clicado`));
+    const first = rs[0];
+    if (!first.sel) { click1(first.tr.children[0]); await sleep(800); }
+    L(T(`  ICD 选第一行：${first.code}`, `  ICD first row: ${first.code}`, `  ICD primeira linha: ${first.code}`));
+    const ok = deepAll(d).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^ok$/i.test(cap(x) || txt(x)));
+    if (!ok) throw new Stop(T('ICD 窗口里没找到 OK 按钮', 'no OK button in ICD window', 'botão OK não encontrado na ICD'));
+    click1(inner(ok));
+    if (!(await waitFor(() => !icdDlg(), 8000))) throw new Stop(T('点 OK 后 ICD 窗口没关', 'ICD window did not close after OK', 'a ICD não fechou após OK'));
+    await sleep(800);
+    if (vis(ed) && ed.isConnected) key(ed, 'Enter');
+    const got = await waitFor(() => { const v = cellTxt(seq, 'Int.Cod.Des.'); return key3(v).startsWith(want) ? v : null; }, 8000);
+    if (!got) throw new Stop(T(`Int.Cod.Des. 最后显示「${cellTxt(seq, 'Int.Cod.Des.')}」，不是 ${cid}`, `Int.Cod.Des. shows "${cellTxt(seq, 'Int.Cod.Des.')}", not ${cid}`, `Int.Cod.Des. mostra "${cellTxt(seq, 'Int.Cod.Des.')}", não ${cid}`));
+    const p = popup(); if (p) throw new Stop(T('填 CID 后出现弹窗，已停止：', 'popup after CID, stopped: ', 'janela após CID, parado: ') + dlgText(p));
+    return got;
+  }
+
+  // ---------- 一条记录 one record ----------
+  const P = { phase: '' };   // 'main' = 主页面（失败可继续下一条）；'maint' = 维护页开着（失败就整体停）
+  async function closeMaint() {
+    const cb = button(/^(close|fechar)$/i);
+    if (!cb) throw new Stop(T('没找到 Close 按钮', 'Close button not found', 'botão Close/Fechar não encontrado'));
+    click1(inner(cb));
+    if (!(await waitFor(() => !mGrid() || popup(), 15000))) throw new Stop(T('点 Close 后维护页没关', 'maintenance did not close after Close', 'manutenção não fechou após Close'));
+    const p = popup(); if (p) throw new Stop(T('点 Close 后出现弹窗：', 'popup after Close: ', 'janela após Close: ') + dlgText(p));
+    await waitFor(() => mainGrid(), 10000); await sleep(800);
+  }
+  async function openPerson(d) {
+    P.phase = 'main';
+    if (mGrid()) throw new Stop(T('维护页还开着（上一条没处理完？），请先处理后再运行', 'maintenance page is still open; handle it first', 'a manutenção ainda está aberta; resolva antes de continuar'));
+    const rs = await search(d.reg);
+    const cand = rs.filter((r) => !isOld(r.legend));
+    if (cand.length !== 1) return ['fail', T(`排除紫色后剩 ${cand.length} 行：`, `${cand.length} rows left after excluding purple: `, `${cand.length} linhas após excluir roxo: `) + rs.map((r) => r.branch + ' ' + (r.legend || '?')).join(' ; ')];
+    await mainIdle();
+    click1(cand[0].tr.children[heads(mainGrid()).indexOf('Registration')]);
+    await mainIdle();
+    // Maintenance（页面忙时点击会被丢掉：先等空闲，没打开就再点，最多 3 次）
+    for (let i = 0; i < 3 && !mGrid(); i++) {
+      if (i) { L(T(`  维护页没出现，第 ${i + 1} 次点 Maintenance`, `  maintenance not open, click ${i + 1}`, `  manutenção não abriu, clique ${i + 1}`)); await mainIdle(); if (mGrid()) break; }
+      const mb = button(/^(maintenance|manuten\w*)$/i);
+      if (!mb) throw new Stop(T('没找到 Maintenance 按钮', 'Maintenance button not found', 'botão Maintenance/Manutenção não encontrado'));
+      click1(inner(mb));
+      await waitFor(() => mGrid() && mRows().length, 10000);
+    }
+    if (!(await waitFor(() => mGrid() && mRows().length, 10000))) {
+      const p = popup();
+      throw new Stop(p ? T('点 Maintenance 后出现弹窗：', 'popup after Maintenance: ', 'janela após Maintenance: ') + dlgText(p) : T('维护页（Absence Code 表格）没出现', 'maintenance page (Absence Code grid) did not open', 'a tela de manutenção (grade Absence Code) não abriu'));
+    }
+    P.phase = 'maint';
+    await sleep(1500);
+    // 记录多时只显示一屏：PageDown 翻到底，边翻边记
+    const seqs = () => mRows().map((tr) => txt(tr.children[col('Sequence')]));
+    const seen = new Map();
+    const c = (tr, n) => txt(tr.children[col(n)]);
+    const grab = () => { for (const tr of mRows()) seen.set(c(tr, 'Sequence'), { aus: c(tr, 'Absence Code'), dt: c(tr, 'Leave Dt.'), dias: c(tr, 'Days No.'), fim: c(tr, 'End Leav.Dt.'), cid: c(tr, 'Int.Cod.Des.') }); };
+    grab();
+    await mIdle(); click1(mRows()[0].children[col('Sequence')]); await mIdle();
+    for (let i = 0, same = 0; i < 200 && same < 2; i++) {
+      const before = seqs().join(',');
+      key(scroller(), 'PageDown'); await mIdle(); grab();
+      same = seqs().join(',') === before ? same + 1 : 0;
+    }
+    L(T(`  维护页共 ${seen.size} 条记录`, `  ${seen.size} records on the maintenance page`, `  ${seen.size} registros na manutenção`));
+    return { seen, seqs };
+  }
+  const lastVisualSeq = () => { const rs = mRows().filter(vis).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top); return rs.length ? txt(rs.at(-1).children[col('Sequence')]) : null; };
+
+  async function run(d) {
+    const [y, m, dd] = d.ini.split('-');
+    const mdy = `${m}/${dd}/${y}`;
+    const [fy, fm, fd] = d.fim.split('-');
+    const fimMdy = `${fm}/${fd}/${fy}`;
+    const o = await openPerson(d);
+    if (Array.isArray(o)) return o;
+    const { seen, seqs } = o;
+
+    // 防重复：同代码、同开始日已存在 → 不新增
+    const dupSeq = [...seen].find(([, v]) => v.aus === d.aus && v.dt === mdy)?.[0];
+    if (dupSeq) { await closeMaint(); P.phase = 'main'; return ['exists', T(`系统已有 ${d.aus} ${mdy}（Sequence ${dupSeq}），没新增`, `system already has ${d.aus} ${mdy} (Sequence ${dupSeq}), nothing added`, `o sistema já tem ${d.aus} ${mdy} (Sequência ${dupSeq}), nada incluído`)]; }
+
+    // 新增一行：翻到底 → 点屏幕上最低的一行 → 向下箭头
+    let newSeq = null;
+    for (let i = 0; i < 3 && !newSeq; i++) {
+      for (let k = 0; k < 3; k++) { key(scroller(), 'PageDown'); await mIdle(); }
+      const last = lastVisualSeq();
+      if (!last) throw new Stop(T('找不到表格最后一行', 'last grid row not found', 'última linha da grade não encontrada'));
+      try { cellOf(last, 'Sequence').scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+      await mIdle(); click1(cellOf(last, 'Sequence')); await mIdle();
+      key(scroller(), 'ArrowDown');
+      newSeq = await waitFor(() => seqs().find((s) => !seen.has(s) && !cellTxt(s, 'Absence Code')), 4000);
+      if (!newSeq) L(T(`  点最后一行 ${last} 后按向下箭头没出现新行，第 ${i + 2} 次重试`, `  no new row after ArrowDown on ${last}, retry ${i + 2}`, `  nenhuma linha nova após seta para baixo em ${last}, tentativa ${i + 2}`));
+    }
+    if (!newSeq) throw new Stop(T('点最后一行后按向下箭头没出现新行', 'ArrowDown on the last row added no new row', 'a seta para baixo na última linha não criou linha nova'));
+
+    await setCell(newSeq, 'Absence Code', d.aus, (v) => v === d.aus && !!cellTxt(newSeq, 'Description'), noPopup);
+    await setCell(newSeq, 'Leave Dt.', mdy, (v) => v === mdy, closedYes, `${dd}/${m}/${y}`);
+    await setCell(newSeq, 'Days No.', String(d.dias), (v) => v === String(d.dias) && !!cellTxt(newSeq, 'End Leav.Dt.').replace(/[\s/]/g, ''), noPopup, 'num');
+    const fimSys = cellTxt(newSeq, 'End Leav.Dt.');
+    if (fimSys !== fimMdy) throw new Stop(T(`系统算出的结束日 ${fimSys} ≠ Excel 的 ${fimMdy}`, `system end date ${fimSys} ≠ Excel ${fimMdy}`, `data fim do sistema ${fimSys} ≠ Excel ${fimMdy}`));
+    const cidSys = d.cid ? await setCid(newSeq, d.cid) : '';
+
+    // Confirm：Success record changed → Close；关账提示 → Yes；其他弹窗 → 停
+    await mIdle();
+    const cf = button(/^(confirm|confirmar)$/i);
+    if (!cf) throw new Stop(T('没找到 Confirm 按钮', 'Confirm button not found', 'botão Confirm/Confirmar não encontrado'));
+    click1(inner(cf));
+    let saved = false;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 60000) {
+      await sleep(400);
+      const p = popup();
+      if (p) {
+        await sleep(500);
+        if (/success record|registro alterado|sucesso/i.test(dlgText(p))) {
+          saved = true;
+          const b = deepAll(p).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^(close|fechar)$/i.test(cap(x) || txt(x)));
+          if (!b) throw new Stop(T('保存成功提示里没找到 Close 按钮', 'no Close button in the success message', 'botão Close não encontrado na mensagem de sucesso'));
+          click1(inner(b)); await waitFor(() => !popup(), 8000); await sleep(800);
+          continue;
+        }
+        if (await closedYes(p)) continue;
+        throw new Stop(T('Confirm 后出现不认识的弹窗，已停止（没动它）：', 'unknown popup after Confirm, stopped (left untouched): ', 'janela desconhecida após Confirm, parado (sem clicar): ') + dlgText(p));
+      }
+      if (!mGrid() && mainGrid()) break;
+      if (saved && mGrid() && Date.now() - t0 > 3000) { await mIdle(); if (mGrid() && !popup()) { await closeMaint(); break; } }
+    }
+    if (mGrid()) throw new Stop(saved ? T('已保存成功，但维护页关不掉', 'saved, but the maintenance page will not close', 'salvo, mas a manutenção não fecha') : T('点 Confirm 后 60 秒维护页还没关，也没看到保存成功提示', 'maintenance still open 60 s after Confirm, no success message', 'manutenção aberta 60 s após Confirm, sem mensagem de sucesso'));
+    if (!saved) L(T('  ⚠ 没看到 Success record changed 提示，但维护页已关', '  ⚠ no success message seen, but the page closed', '  ⚠ sem mensagem de sucesso, mas a tela fechou'));
+    P.phase = 'main';
+    await sleep(1000);
+    return ['ok', `Seq ${newSeq}, ${mdy}, ${d.dias} ${T('天', 'days', 'dias')} → ${fimSys}${cidSys ? ', CID ' + cidSys : ', CID -'}`];
+  }
+
+  // ---------- 检查（只看不改） check (read-only) ----------
+  async function checkOne(d) {
+    const [y, m, dd] = d.ini.split('-'); const mdy = `${m}/${dd}/${y}`;
+    const [fy, fm, fd] = d.fim.split('-'); const fimMdy = `${fm}/${fd}/${fy}`;
+    const o = await openPerson(d);
+    if (Array.isArray(o)) return ['notfound', o[1]];
+    const hit = [...o.seen].filter(([, v]) => v.aus === d.aus && v.dt === mdy);
+    await closeMaint(); P.phase = 'main';
+    if (!hit.length) return ['missing', T(`系统里没有 ${d.aus} ${mdy}（共 ${o.seen.size} 条记录）`, `no ${d.aus} ${mdy} in the system (${o.seen.size} records)`, `sem ${d.aus} ${mdy} no sistema (${o.seen.size} registros)`)];
+    const [seq, v] = hit[0];
+    const k3 = (x) => norm(x).replace(/\./g, '');
+    const bad = [];
+    if (v.dias !== String(d.dias)) bad.push(`${T('天数', 'days', 'dias')} ${v.dias}≠${d.dias}`);
+    if (v.fim !== fimMdy) bad.push(`${T('结束', 'end', 'fim')} ${v.fim}≠${fimMdy}`);
+    if (d.cid && !k3(v.cid).startsWith(k3(d.cid))) bad.push(`CID "${v.cid}"≠${d.cid}`);
+    if (hit.length > 1) bad.push(T(`有 ${hit.length} 条同日记录（重复：`, `${hit.length} records on the same date (duplicates: `, `${hit.length} registros na mesma data (duplicados: `) + hit.map((h) => h[0]).join(',') + ')');
+    return bad.length ? ['diff', `Seq ${seq}: ${bad.join('; ')}`] : ['ok', `Seq ${seq}, ${v.dt} ${v.dias} ${T('天', 'days', 'dias')} → ${v.fim}${v.cid ? ', CID ' + v.cid : ''}`];
+  }
+
+  // ---------- 批量 batch ----------
+  // 状态码（和语言无关）；旧版本存的中文状态自动转换
+  const ST = { ok: T('✅ 成功', '✅ Done', '✅ Lançado'), exists: T('➖ 已存在', '➖ Already there', '➖ Já existia'), fail: T('❌ 失败', '❌ Failed', '❌ Falhou') };
+  const CK = { ok: T('✅ 已录', '✅ Recorded', '✅ Lançado'), missing: T('❌ 没录', '❌ Missing', '❌ Não lançado'), diff: T('⚠ 不一致', '⚠ Mismatch', '⚠ Divergente'),
+    notfound: T('❓ 查不到', '❓ Not found', '❓ Não encontrado'), error: T('❓ 出错', '❓ Error', '❓ Erro') };
+  const OLD = { '成功': 'ok', '已存在': 'exists', '失败': 'fail', '✅已录': 'ok', '❌没录': 'missing', '⚠不一致': 'diff', '❓查不到': 'notfound', '❓出错': 'error' };
+  const STORE = 'afast_results', CSTORE = 'afast_check';
+  const loadS = (k) => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; } };
+  const results = loadS(STORE), cres = loadS(CSTORE);
+  for (const v of Object.values(results)) v.status = OLD[v.status] || v.status;
+  for (const v of Object.values(cres)) v.st = OLD[v.st] || v.st;
+  const save = () => localStorage.setItem(STORE, JSON.stringify(results));
+  const csave = () => localStorage.setItem(CSTORE, JSON.stringify(cres));
+  save(); csave();
+  const now = () => new Date().toLocaleString('pt-BR');
+  const ctl = { stopping: false, running: false };
+  const DONE = ['ok', 'exists'];
+
+  const pick = ({ rows, lote, from, to } = {}) => DATA.filter((d) => (!rows || rows.includes(d.r)) && (!lote || d.lote === lote) && (!from || d.r >= from) && (!to || d.r <= to));
+  async function focus() {
+    if (document.hasFocus()) return true;
+    L(T('请用鼠标点一下网页空白处（网页需要焦点）…', 'Click an empty spot on the web page (it needs focus)…', 'Clique numa área vazia da página (ela precisa de foco)…'));
+    if (!(await waitFor(() => document.hasFocus(), 30000, 200))) { L(T('网页没获得焦点，取消', 'page never got focus, cancelled', 'a página não recebeu foco, cancelado')); return false; }
+    await sleep(500); return true;
+  }
+  async function keepFocus() {
+    if (document.hasFocus()) return;
+    L(T('⚠ 网页失去焦点，暂停。点一下网页空白处继续', '⚠ page lost focus, paused. Click the page to continue', '⚠ a página perdeu o foco, pausado. Clique na página para continuar'));
+    while (!document.hasFocus() && !ctl.stopping) await sleep(300);
+    await sleep(800);
+  }
+
+  async function start({ rows, lote, from, to, limit = Infinity } = {}) {
+    if (ctl.running) return L(T('已经在运行', 'already running', 'já está rodando'));
+    const list = pick({ rows, lote, from, to });
+    const todo = list.filter((d) => !DONE.includes(results[d.r]?.status));
+    L(T(`选中 ${list.length} 条，已完成 ${list.length - todo.length} 条跳过，待做 ${todo.length} 条`, `${list.length} selected, ${list.length - todo.length} already done (skipped), ${todo.length} to do`, `${list.length} selecionados, ${list.length - todo.length} já feitos (pulados), ${todo.length} a fazer`));
+    if (!todo.length || !(await focus())) return;
+    ctl.running = true; ctl.stopping = false;
+    let n = 0; const t0 = Date.now();
+    try {
+      for (const d of todo) {
+        if (ctl.stopping || n >= limit) break;
+        await keepFocus();
+        const t1 = Date.now();
+        L(`▶ ${T('第', 'row', 'linha')} ${d.r} ${d.reg} ${d.nome}: ${d.ini} ${d.dias} ${T('天', 'days', 'dias')} ${d.cid || '(CID -)'}`);
+        let st, det;
+        try { [st, det] = await run(d); }
+        catch (e) {
+          st = 'fail'; det = e.message || String(e);
+          if (!(e instanceof Stop)) console.error(e);
+          if (P.phase === 'maint') {
+            results[d.r] = { r: d.r, reg: d.reg, nome: d.nome, status: st, det, t: now() }; save();
+            L(`  ⛔ ${det}`);
+            L(T('⛔ 维护页还开着，整体停止。请看页面处理（不保存就点 Close），再运行 __a.start() 会从这条继续',
+              '⛔ maintenance page still open, stopped. Handle it (Close without saving), then __a.start() resumes here',
+              '⛔ a manutenção ainda está aberta, parado. Resolva (Close sem salvar) e rode __a.start() para continuar daqui'));
+            break;
+          }
+        }
+        results[d.r] = { r: d.r, reg: d.reg, nome: d.nome, status: st, det, t: now() }; save();
+        n++;
+        L(`  ${ST[st]}: ${det} (${Math.round((Date.now() - t1) / 1000)} s)`);
+      }
+    } finally { ctl.running = false; }
+    L(T(`结束：本次处理 ${n} 条，用时 ${Math.round((Date.now() - t0) / 1000)} 秒`, `finished: ${n} processed in ${Math.round((Date.now() - t0) / 1000)} s`, `fim: ${n} processados em ${Math.round((Date.now() - t0) / 1000)} s`));
+    summary();
+  }
+  function summary() {
+    const c = {}; for (const v of Object.values(results)) c[ST[v.status] || v.status] = (c[ST[v.status] || v.status] || 0) + 1;
+    L(T(`累计结果（共 ${DATA.length} 条）：`, `totals (${DATA.length} records):`, `totais (${DATA.length} registros):`), JSON.stringify(c));
+    const bad = Object.values(results).filter((v) => !DONE.includes(v.status));
+    if (bad.length) L(T('需要人工看：', 'needs a look:', 'verificar:') + '\n' + bad.map((v) => `  ${T('第', 'row', 'linha')} ${v.r} ${v.reg} ${v.nome}: ${v.det}`).join('\n'));
+    return c;
+  }
+  function report() {
+    const lines = [['Linha', 'Lote', 'Matrícula', 'Colaborador', 'Status', 'Detalhe', 'Data/hora', T('检查', 'Check', 'Conferência'), T('检查说明', 'Check detail', 'Detalhe conferência')].join('\t')];
+    for (const d of DATA) { const v = results[d.r], c = cres[d.r]; if (v || c) lines.push([d.r, d.lote, d.reg, d.nome, v ? ST[v.status] : '', v?.det || '', v?.t || '', c ? CK[c.st] : '', c?.det || ''].join('\t')); }
+    return lines.join('\n');
+  }
+  // 给桌面工具反写 Excel 用 · for the desktop tool · para a ferramenta gravar no Excel
+  const json = () => JSON.stringify({ tool: 'protheus-afastamento', v: 6, results, check: cres });
+  async function check({ rows, lote, from, to, limit = Infinity, all = false } = {}) {
+    if (ctl.running) return L(T('已经在运行', 'already running', 'já está rodando'));
+    let list = pick({ rows, lote, from, to });
+    if (!rows && !lote && !from && !to && !all) list = list.filter((d) => results[d.r]);
+    L(T(`检查 ${list.length} 条（只看不改）`, `checking ${list.length} (read-only)`, `conferindo ${list.length} (só leitura)`));
+    if (!list.length || !(await focus())) return;
+    ctl.running = true; ctl.stopping = false; let n = 0;
+    try {
+      for (const d of list) {
+        if (ctl.stopping || n >= limit) break;
+        await keepFocus();
+        let st, det;
+        try { [st, det] = await checkOne(d); }
+        catch (e) {
+          st = 'error'; det = e.message || String(e); if (!(e instanceof Stop)) console.error(e);
+          if (P.phase === 'maint') { cres[d.r] = { st, det, t: now() }; csave(); L(`  ⛔ ${det}`); L(T('⛔ 维护页还开着，停止。请手动 Close 后再运行', '⛔ maintenance page still open, stopped. Close it manually, then run again', '⛔ manutenção aberta, parado. Feche manualmente e rode de novo')); break; }
+        }
+        cres[d.r] = { st, det, t: now() }; csave(); n++;
+        L(`  ${CK[st]} ${T('第', 'row', 'linha')} ${d.r} ${d.reg} ${d.nome}: ${det}`);
+      }
+    } finally { ctl.running = false; csave(); }
+    const c = {}; for (const d of list) { const v = cres[d.r]; if (v) c[CK[v.st]] = (c[CK[v.st]] || 0) + 1; }
+    L(T('检查结果：', 'check result:', 'resultado da conferência:'), JSON.stringify(c));
+    const bad = list.filter((d) => cres[d.r] && cres[d.r].st !== 'ok');
+    if (bad.length) L(T('需要看：', 'needs a look:', 'verificar:') + '\n' + bad.map((d) => `  ${T('第', 'row', 'linha')} ${d.r} ${d.reg} ${d.nome}: ${CK[cres[d.r].st]} ${cres[d.r].det}`).join('\n'));
+  }
+  window.__a = { check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
+    clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
+  L(T(`v6 已加载：${DATA.length} 条记录。`, `v6 loaded: ${DATA.length} records.`, `v6 carregado: ${DATA.length} registros.`));
+  /*__AUTORUN__*/
+})();
