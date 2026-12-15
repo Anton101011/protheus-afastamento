@@ -54,7 +54,10 @@ TX = {
     'no_xlsx': ('请先选择 Excel', 'Choose the Excel file first', 'Escolha a planilha primeiro'),
     'bad_num': ('行号 / 批次 / 条数要填数字', 'Rows / lote / max must be numbers', 'Linhas / lote / máx. devem ser números'),
     'bad_json': ('内容不是 copy(__a.json()) 的结果：', 'This is not copy(__a.json()) output: ', 'Isto não é o resultado de copy(__a.json()): '),
-    'none_sel': ('这个范围里没有记录', 'No records in this range', 'Nenhum registro neste intervalo'),
+    'none_sel': ('这个范围里没有记录。\n\n这个文件的行号是 {a}~{b}（原总表的行号，看 Excel 的「Linha original」列）。\n「从第 / 到第」留空 = 全部。',
+                 'No records in this range.\n\nThis file uses row numbers {a}–{b} (original sheet rows, see the "Linha original" column).\nLeave From/To empty = all.',
+                 'Nenhum registro neste intervalo.\n\nEste arquivo usa as linhas {a}–{b} (linhas da planilha original, coluna "Linha original").\nDeixe "Da linha / até" vazio = todos.'),
+    'range_hint': ('（本文件 {a}~{b}，留空 = 全部）', '(this file: {a}–{b}; empty = all)', '(este arquivo: {a}–{b}; vazio = todos)'),
     'help_t': ('说明', 'Help', 'Ajuda'),
     'help': ("""每条记录脚本会做：搜工号 → 选绿色行（紫色是转岗旧记录，不选）→ Maintenance → 翻完所有记录，已有同代码同开始日就跳过（防重复）
 → 新增一行 → Absence Code → Leave Dt.（关账提示点 Yes）→ Days No.（核对结束日 = Excel Data Fim）→ CID（为空跳过；F3 → 搜索 → 第一行 → OK）→ Confirm → Success 点 Close。
@@ -186,6 +189,8 @@ class App:
             ttk.Label(rf, text=self.t(lab)).pack(side='left', padx=(0, 2))
             ttk.Entry(rf, textvariable=self.vars[k], width=6).pack(side='left')
             ttk.Label(rf, text=self.t('row')).pack(side='left', padx=(2, 10))
+        self.rhint = ttk.Label(rf, text='', foreground='#666')
+        self.rhint.pack(side='left', padx=(0, 10))
         for k in ('lote', 'limit'):
             ttk.Label(rf, text=self.t(k)).pack(side='left', padx=(0, 2))
             ttk.Entry(rf, textvariable=self.vars[k], width=6).pack(side='left', padx=(0, 10))
@@ -238,6 +243,8 @@ class App:
         self.info.configure(foreground='#000', text=self.t('loaded').format(
             f=Path(self.cfg['xlsx']).name, n=len(d), a=d[0]['r'] if d else '-', b=d[-1]['r'] if d else '-',
             l=len({x['lote'] for x in d}), c=sum(1 for x in d if not x['cid'])))
+        if d:
+            self.rhint.configure(text=self.t('range_hint').format(a=d[0]['r'], b=d[-1]['r']))
 
     # ---------- 2 ----------
     def copy_script(self):
@@ -252,7 +259,7 @@ class App:
         sel = [d for d in self.data if (not rows or d['r'] in rows) and (not num['lote'] or d['lote'] == num['lote'])
                and (not num['from'] or d['r'] >= num['from']) and (not num['to'] or d['r'] <= num['to'])]
         if not sel:
-            return messagebox.showwarning(self.t('title'), self.t('none_sel'))
+            return messagebox.showwarning(self.t('title'), self.t('none_sel').format(a=self.data[0]['r'], b=self.data[-1]['r']))
         auto = '' if v['mode'] == 'load' else core.autorun_cmd(v['mode'], rows, num['lote'], num['from'], num['to'], num['limit'])
         # 脚本里放全部数据（结果按行号累计），范围只体现在自动运行命令里
         js = core.build_script(self.data, self.cfg['lang'], auto)
