@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6.2   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v6.3   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -303,7 +303,10 @@
     if (dupSeq) { await closeMaint(); P.phase = 'main'; return ['exists', T(`系统已有 ${d.aus} ${mdy}（Sequence ${dupSeq}），没新增`, `system already has ${d.aus} ${mdy} (Sequence ${dupSeq}), nothing added`, `o sistema já tem ${d.aus} ${mdy} (Sequência ${dupSeq}), nada incluído`)]; }
 
     // 新增一行：翻到底 → 点屏幕上最低的一行 → 向下箭头
-    let newSeq = fresh ? NEW : null;
+    // 已有一行空白行（有编号但代码/日期都空，没记录的员工常见）→ 直接填它；当前行空着时按向下箭头不会新增
+    const blank = [...seen].find(([, v]) => !v.aus && !v.dt.replace(/[\s/]/g, ''))?.[0];
+    if (blank) L(T(`  已有空白行 Seq ${blank}，直接填这一行`, `  blank row Seq ${blank} already there, filling it`, `  já existe a linha em branco Seq ${blank}, preenchendo-a`));
+    let newSeq = fresh ? NEW : blank || null;
     for (let i = 0; i < 3 && !newSeq; i++) {
       for (let k = 0; k < 3; k++) { key(scroller(), 'PageDown'); await mIdle(); }
       const last = lastVisualSeq();
@@ -499,6 +502,6 @@
   if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
   window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6.2 已加载：${DATA.length} 条记录。`, `v6.2 loaded: ${DATA.length} records.`, `v6.2 carregado: ${DATA.length} registros.`));
+  L(T(`v6.3 已加载：${DATA.length} 条记录。`, `v6.3 loaded: ${DATA.length} records.`, `v6.3 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();
