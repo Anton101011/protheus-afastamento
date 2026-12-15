@@ -25,6 +25,21 @@ Excel sheet `Lançamentos` with columns `Lote, Matrícula, Colaborador, Código 
 2. Protheus → Leave File main page → F12 → Console → paste → Enter → click an empty spot on the page (it needs focus)
 3. Console: `copy(__a.json())` → tool: **Paste** → **Write to Excel** → `<name>_resultado.xlsx` (sheet `Execução` + 4 status columns in `Lançamentos`; the original file is untouched)
 
+### Keep it running · 保持运行 · Manter rodando
+
+- **Log in to Protheus in English.** The script only knows the English UI (on another language it stops at once with ⛔). Paste the script **once**; press F5 before pasting again.
+- **Emulate a focused page** — lets you use other windows while the script runs. In DevTools (F12) press `Ctrl+Shift+P`, type `focus` (or `foco`), pick the option, keep DevTools open:
+
+  | Chrome UI | Option | Panel |
+  |---|---|---|
+  | English | Emulate a focused page | Rendering |
+  | Português | Emular uma página em foco | Renderização |
+  | 中文 | 模拟页面处于焦点（Emulate a focused page） | Rendering |
+
+- **Fix the window position.** Chrome pauses hidden pages, focus emulation or not. Click Chrome and press `Win + ←` to snap it to half of the screen (or give it a second monitor) and work in the other half. Do **not** minimize it, cover it completely or switch tabs.
+- **Screen and power.** The screen must not turn off or lock and the PC must not sleep (Settings → System → Power → "Never" while running).
+- Expect about 40–80 s per record (≈ 2.5–3.5 h for 200).
+
 Console commands: `__a.start({from: 4, limit: 10})`, `__a.check({from: 2, to: 13})`, `__a.stop()`, `__a.summary()`, `copy(__a.report())`, `copy(__a.json())`. Results are kept in the browser's localStorage, so re-running skips records already done.
 
 CLI: `python build.py <xlsx> <out.js> [zh|en|pt]`
