@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6.1   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v6.2   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -92,7 +92,11 @@
   const mGrid = () => deepAll().filter((x) => /^WA-(TGRID|TGETDADOS)$/.test(x.tagName) && vis(x)).find((g) => heads(g).includes('Absence Code'));
   const col = (name) => heads(mGrid()).indexOf(name);
   const mRows = () => [...mGrid().shadowRoot.querySelectorAll('tbody tr')].filter((tr) => /^\d{3}$/.test(txt(tr.children[col('Sequence')])));
-  const cellOf = (seq, name) => mRows().find((tr) => txt(tr.children[col('Sequence')]) === seq)?.children[col(name)];
+  // 没有任何记录的员工：维护页只有一行空白行（Sequence 空）→ 用 NEW 指代这一行；填写后系统可能给它编号，那时它是表里唯一的一行
+  const NEW = '(new)';
+  const allRows = () => [...mGrid().shadowRoot.querySelectorAll('tbody tr')].filter((tr) => tr.children[col('Sequence')] && tr.children[col('Absence Code')]);
+  const newRow = () => { const rs = allRows(); return rs.find((tr) => !txt(tr.children[col('Sequence')])) || (rs.length === 1 ? rs[0] : undefined); };
+  const cellOf = (seq, name) => (seq === NEW ? newRow() : mRows().find((tr) => txt(tr.children[col('Sequence')]) === seq))?.children[col(name)];
   const cellTxt = (seq, name) => txt(cellOf(seq, name));
   const scroller = () => mGrid().shadowRoot.querySelector('.horizontal-scroll') || mGrid();
   const dialogOf = (el) => { for (let e = el; e; e = e.parentNode || e.host) if (e.tagName === 'WA-DIALOG') return e; return null; };
@@ -254,16 +258,22 @@
       const mb = button(/^(maintenance|manuten\w*)$/i);
       if (!mb) throw new Stop(T('没找到 Maintenance 按钮', 'Maintenance button not found', 'botão Maintenance/Manutenção não encontrado'));
       click1(inner(mb));
-      await waitFor(() => mGrid() && mRows().length, 10000);
+      await waitFor(() => mGrid() && allRows().length, 10000);
     }
-    if (!(await waitFor(() => mGrid() && mRows().length, 10000))) {
+    if (mGrid()) P.phase = 'maint';   // 维护页一打开就算「维护页里」：之后出错整体停，不会把后面每条都记失败
+    if (!(await waitFor(() => mGrid() && allRows().length, 10000))) {
       const p = popup();
       throw new Stop(p ? T('点 Maintenance 后出现弹窗：', 'popup after Maintenance: ', 'janela após Maintenance: ') + dlgText(p) : T('维护页（Absence Code 表格）没出现', 'maintenance page (Absence Code grid) did not open', 'a tela de manutenção (grade Absence Code) não abriu'));
     }
     P.phase = 'maint';
     await sleep(1500);
-    // 记录多时只显示一屏：PageDown 翻到底，边翻边记
     const seqs = () => mRows().map((tr) => txt(tr.children[col('Sequence')]));
+    if (!mRows().length) {
+      if (!newRow()) throw new Stop(T('维护页里既没有记录也没有空白行', 'maintenance page has no records and no blank row', 'a manutenção não tem registros nem linha em branco'));
+      L(T('  这个员工还没有任何记录，直接填空白行', '  no records yet for this employee, filling the blank row', '  colaborador sem registros, preenchendo a linha em branco'));
+      return { seen: new Map(), seqs, fresh: true };
+    }
+    // 记录多时只显示一屏：PageDown 翻到底，边翻边记
     const seen = new Map();
     const c = (tr, n) => txt(tr.children[col(n)]);
     const grab = () => { for (const tr of mRows()) seen.set(c(tr, 'Sequence'), { aus: c(tr, 'Absence Code'), dt: c(tr, 'Leave Dt.'), dias: c(tr, 'Days No.'), fim: c(tr, 'End Leav.Dt.'), cid: c(tr, 'Int.Cod.Des.') }); };
@@ -286,14 +296,14 @@
     const fimMdy = `${fm}/${fd}/${fy}`;
     const o = await openPerson(d);
     if (Array.isArray(o)) return o;
-    const { seen, seqs } = o;
+    const { seen, seqs, fresh } = o;
 
     // 防重复：同代码、同开始日已存在 → 不新增
     const dupSeq = [...seen].find(([, v]) => v.aus === d.aus && v.dt === mdy)?.[0];
     if (dupSeq) { await closeMaint(); P.phase = 'main'; return ['exists', T(`系统已有 ${d.aus} ${mdy}（Sequence ${dupSeq}），没新增`, `system already has ${d.aus} ${mdy} (Sequence ${dupSeq}), nothing added`, `o sistema já tem ${d.aus} ${mdy} (Sequência ${dupSeq}), nada incluído`)]; }
 
     // 新增一行：翻到底 → 点屏幕上最低的一行 → 向下箭头
-    let newSeq = null;
+    let newSeq = fresh ? NEW : null;
     for (let i = 0; i < 3 && !newSeq; i++) {
       for (let k = 0; k < 3; k++) { key(scroller(), 'PageDown'); await mIdle(); }
       const last = lastVisualSeq();
@@ -312,6 +322,7 @@
     const fimSys = cellTxt(newSeq, 'End Leav.Dt.');
     if (fimSys !== fimMdy) throw new Stop(T(`系统算出的结束日 ${fimSys} ≠ Excel 的 ${fimMdy}`, `system end date ${fimSys} ≠ Excel ${fimMdy}`, `data fim do sistema ${fimSys} ≠ Excel ${fimMdy}`));
     const cidSys = d.cid ? await setCid(newSeq, d.cid) : '';
+    const seqShow = newSeq === NEW ? (cellTxt(NEW, 'Sequence') || NEW) : newSeq;
 
     // Confirm：Success record changed → Close；关账提示 → Yes；其他弹窗 → 停
     await mIdle();
@@ -342,7 +353,7 @@
     if (!saved) L(T('  ⚠ 没看到 Success record changed 提示，但维护页已关', '  ⚠ no success message seen, but the page closed', '  ⚠ sem mensagem de sucesso, mas a tela fechou'));
     P.phase = 'main';
     await sleep(1000);
-    return ['ok', `Seq ${newSeq}, ${mdy}, ${d.dias} ${T('天', 'days', 'dias')} → ${fimSys}${cidSys ? ', CID ' + cidSys : ', CID -'}`];
+    return ['ok', `Seq ${seqShow}, ${mdy}, ${d.dias} ${T('天', 'days', 'dias')} → ${fimSys}${cidSys ? ', CID ' + cidSys : ', CID -'}`];
   }
 
   // ---------- 检查（只看不改） check (read-only) ----------
@@ -488,6 +499,6 @@
   if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
   window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6.1 已加载：${DATA.length} 条记录。`, `v6.1 loaded: ${DATA.length} records.`, `v6.1 carregado: ${DATA.length} registros.`));
+  L(T(`v6.2 已加载：${DATA.length} 条记录。`, `v6.2 loaded: ${DATA.length} records.`, `v6.2 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();
