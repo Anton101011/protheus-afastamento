@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v6.1   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -383,7 +383,16 @@
   const DONE = ['ok', 'exists'];
 
   const pick = ({ rows, lote, from, to } = {}) => DATA.filter((d) => (!rows || rows.includes(d.r)) && (!lote || d.lote === lote) && (!from || d.r >= from) && (!to || d.r <= to));
+  // 脚本按英文界面的列名/按钮工作；葡语等界面找不到主表格 → 马上停，别把每条都记成失败
+  function uiOk() {
+    if (mainGrid()) return true;
+    L(T('⛔ 没找到 Leave File 主页面的表格（要有 Registration / Name 列）。脚本只支持英文界面：请退出 Protheus，登录时语言选 English，再打开 Leave File。',
+      '⛔ Leave File main grid (Registration / Name columns) not found. The script needs the English UI: log out and log in again choosing English, then open Leave File.',
+      '⛔ Grade principal do Leave File (colunas Registration / Name) não encontrada. O script só funciona com o Protheus em inglês: saia, entre de novo escolhendo o idioma English e abra Leave File.'));
+    return false;
+  }
   async function focus() {
+    if (!uiOk()) return false;
     if (document.hasFocus()) return true;
     L(T('请用鼠标点一下网页空白处（网页需要焦点）…', 'Click an empty spot on the web page (it needs focus)…', 'Clique numa área vazia da página (ela precisa de foco)…'));
     if (!(await waitFor(() => document.hasFocus(), 30000, 200))) { L(T('网页没获得焦点，取消', 'page never got focus, cancelled', 'a página não recebeu foco, cancelado')); return false; }
@@ -398,6 +407,8 @@
 
   async function start({ rows, lote, from, to, limit = Infinity } = {}) {
     if (ctl.running) return L(T('已经在运行', 'already running', 'já está rodando'));
+    if (window.__a?.ctl !== ctl) return L(T('这是旧的一份脚本，请用最新粘贴的那份', 'this is an old copy; use the latest paste', 'esta é uma cópia antiga; use a última colada'));
+    if (prev?.running) { L(T('等上一份脚本停下…', 'waiting for the previous copy to stop…', 'aguardando a cópia anterior parar…')); while (prev.running) await sleep(500); }
     const list = pick({ rows, lote, from, to });
     const todo = list.filter((d) => !DONE.includes(results[d.r]?.status));
     L(T(`选中 ${list.length} 条，已完成 ${list.length - todo.length} 条跳过，待做 ${todo.length} 条`, `${list.length} selected, ${list.length - todo.length} already done (skipped), ${todo.length} to do`, `${list.length} selecionados, ${list.length - todo.length} já feitos (pulados), ${todo.length} a fazer`));
@@ -472,8 +483,11 @@
     const bad = list.filter((d) => cres[d.r] && cres[d.r].st !== 'ok');
     if (bad.length) L(T('需要看：', 'needs a look:', 'verificar:') + '\n' + bad.map((d) => `  ${T('第', 'row', 'linha')} ${d.r} ${d.reg} ${d.nome}: ${CK[cres[d.r].st]} ${cres[d.r].det}`).join('\n'));
   }
-  window.__a = { check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
+  // 重复粘贴：让上一份脚本停下（否则两份同时操作页面）
+  const prev = window.__a?.ctl;
+  if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
+  window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6 已加载：${DATA.length} 条记录。`, `v6 loaded: ${DATA.length} records.`, `v6 carregado: ${DATA.length} registros.`));
+  L(T(`v6.1 已加载：${DATA.length} 条记录。`, `v6.1 loaded: ${DATA.length} records.`, `v6.1 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();
