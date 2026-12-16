@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6.4   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v6.5   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -183,13 +183,22 @@
       .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
       .map((tr) => ({ tr, code: txt(tr.children[ci]), sel: tr.classList.contains('selected-row') || tr.classList.contains('lost-selected-row') })); };
   async function setCid(seq, cid) {
-    const ed = await openEditor(seq, 'Int.Cod.Des.');
+    let ed = await openEditor(seq, 'Int.Cod.Des.');
     if (!ed) throw new Stop(T('Int.Cod.Des.：没出现输入框', 'Int.Cod.Des.: no editor', 'Int.Cod.Des.: campo não abriu'));
-    // 放大镜点了没反应（已验证），直接在输入框按 F3（TOTVS 标准查询快捷键）
+    // 在输入框按 F3（TOTVS 标准查询快捷键）打开 ICD；没反应 → 等空闲后重新双击格子再按 F3 → 最后试放大镜
     const f3 = () => { ed.focus(); for (const t of ['keydown', 'keyup']) ed.dispatchEvent(new KeyboardEvent(t, { key: 'F3', code: 'F3', keyCode: 114, which: 114, bubbles: true, cancelable: true, composed: true })); };
-    f3();
-    let d = await waitFor(icdDlg, 8000);
-    if (!d) { L(T('  F3 没打开 ICD 窗口，再按一次', '  F3 did not open ICD, pressing again', '  F3 não abriu a ICD, tentando de novo')); await mIdle(); f3(); d = await waitFor(icdDlg, 8000); }
+    const lupa = () => ed.getRootNode().host?.querySelector('button.button-image');
+    let d = null;
+    for (let i = 1; i <= 3 && !d; i++) {
+      if (i > 1) {
+        L(T(`  F3 没打开 ICD 窗口，第 ${i} 次尝试`, `  F3 did not open ICD, attempt ${i}`, `  F3 não abriu a ICD, tentativa ${i}`));
+        await mIdle(); await sleep(1000);
+        if (!ed.isConnected || !vis(ed)) { ed = await openEditor(seq, 'Int.Cod.Des.'); if (!ed) break; }
+      }
+      f3();
+      d = await waitFor(icdDlg, 8000);
+      if (!d && i === 3 && lupa()) { const b = lupa(); b.focus(); click1(b); b.click(); d = await waitFor(icdDlg, 8000); }
+    }
     if (!d) throw new Stop(T('按 F3 没打开 Standard Query - ICD 窗口', 'F3 did not open Standard Query - ICD', 'F3 não abriu a Consulta Padrão - ICD'));
     await sleep(1000);
     const tis = deepAll(d).filter((x) => x.tagName === 'WA-TEXT-INPUT' && vis(x) && x.shadowRoot?.querySelector('input'));
@@ -293,11 +302,19 @@
   const OVL = /different entry for the same date|leave interval is not allowed|mesma data|intervalo de afastamento/i;
   const ymd = (s) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? `${m[3]}-${m[1]}-${m[2]}` : ''; };   // MM/DD/YYYY → YYYY-MM-DD
   async function run(d) {
+    P.confirmed = false;
     try { return await run0(d); }
     catch (e) {
       if (P.phase !== 'maint') throw e;
       const p = await waitFor(() => { const x = popup(); return x && OVL.test(dlgText(x)) ? x : null; }, 3000);
-      if (!p) throw e;
+      if (!p) {
+        // 没有弹窗 → 不保存、点 Close 关掉维护页，这条记失败，继续下一条（有不认识的弹窗才整体停）
+        if (popup() || !(e instanceof Stop)) throw e;
+        L(T(`  ⚠ ${e.message} → 不保存关闭维护页，继续下一条`, `  ⚠ ${e.message} → closing without saving, next record`, `  ⚠ ${e.message} → fechando sem salvar, próximo registro`));
+        try { document.activeElement?.blur?.(); await mIdle(); await closeMaint(); } catch (e2) { throw e; }
+        P.phase = 'main';
+        return ['fail', e.message + (P.confirmed ? T('（点过 Confirm，可能已保存，请检查）', ' (Confirm was clicked, may be saved: check)', ' (Confirm foi clicado, pode ter salvo: verifique)') : T('（没保存）', ' (not saved)', ' (não salvo)'))];
+      }
       L(T('  系统提示：这段日期已有请假记录 → 关提示、不保存关维护页，跳过这条', '  system: another leave already covers these dates → close the message, close without saving, skip', '  sistema: já existe afastamento nessas datas → fechar a mensagem, sair sem salvar, pular'));
       const b = deepAll(p).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^(close|fechar|ok)$/i.test(cap(x) || txt(x)));
       if (!b) throw e;
@@ -353,6 +370,7 @@
     // Confirm：Success record changed → Close；关账提示 → Yes；其他弹窗 → 停
     await mIdle();
     const cf = button(/^(confirm|confirmar)$/i);
+    P.confirmed = true;
     if (!cf) throw new Stop(T('没找到 Confirm 按钮', 'Confirm button not found', 'botão Confirm/Confirmar não encontrado'));
     click1(inner(cf));
     let saved = false;
@@ -525,6 +543,6 @@
   if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
   window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6.4 已加载：${DATA.length} 条记录。`, `v6.4 loaded: ${DATA.length} records.`, `v6.4 carregado: ${DATA.length} registros.`));
+  L(T(`v6.5 已加载：${DATA.length} 条记录。`, `v6.5 loaded: ${DATA.length} records.`, `v6.5 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();

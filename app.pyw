@@ -69,7 +69,7 @@ TX = {
    · 切到别的窗口也继续跑：F12 里按 Ctrl+Shift+P，输入 focus，选「模拟页面处于焦点 / Emulate a focused page」（葡语 Chrome：Emular uma página em foco）。开发者工具不要关。
    · 固定窗口：点 Chrome 后按 Win+← 固定在左半屏（或放第二个显示器）。不要最小化、不要被完全挡住、不要切标签页；屏幕不能熄灭/锁屏，电脑不能睡眠。
 3. 建议先测 1~10 条，没问题再全部。中途停止：__a.stop()（做完当前这条才停）。再次运行会跳过已成功/已存在的。
-4. 出错时：主页面上的错误（搜不到人等）记为失败，继续下一条；维护页里的错误会整体停下，请看页面，不保存就点 Close，再运行。
+4. 出错时：这条记为失败，不保存关掉维护页，继续下一条；只有出现不认识的弹窗才整体停下（⛔）——看页面处理，不保存点 Close，再运行。
 5. 检查：选「检查」模式，只打开维护页核对，不改任何数据。
 6. 写回：控制台 copy(__a.json()) → 本工具「从剪贴板粘贴」→「写回 Excel」→ 生成 <原名>_resultado.xlsx（Execução 页 + Lançamentos 末尾 4 列，绿=好 红=要看 黄=不一致）。
 
@@ -85,7 +85,7 @@ How to use:
    · To keep running while you use other windows: in F12 press Ctrl+Shift+P, type focus, choose "Emulate a focused page" (Portuguese Chrome: Emular uma página em foco). Keep DevTools open.
    · Fix the window: click Chrome and press Win+← to snap it to the left half (or use a second monitor). Do not minimize it, cover it completely or switch tabs; the screen must not turn off/lock and the PC must not sleep.
 3. Test 1–10 records first, then all. Stop: __a.stop() (after the current record). Running again skips done / already-there records.
-4. Errors on the main page (person not found…) are marked failed and the run continues; errors inside the maintenance page stop the run — look at the page, Close without saving, run again.
+4. On an error the record is marked failed, the maintenance page is closed without saving and the run goes on; only an unknown popup stops the run (⛔) — handle it, Close without saving, run again.
 5. Check mode only opens the maintenance page and compares; nothing is changed.
 6. Write back: console copy(__a.json()) → here "Paste from clipboard" → "Write to Excel" → creates <name>_resultado.xlsx (Execução sheet + 4 columns at the end of Lançamentos; green = ok, red = look, yellow = mismatch).
 
@@ -101,7 +101,7 @@ Como usar:
    · Para continuar rodando enquanto usa outras janelas: no F12 aperte Ctrl+Shift+P, digite foco e escolha "Emular uma página em foco" (Chrome em inglês: Emulate a focused page). Não feche o DevTools.
    · Fixe a janela: clique no Chrome e aperte Win+← para prendê-lo na metade esquerda (ou use um segundo monitor). Não minimize, não cubra a janela inteira, não troque de aba; a tela não pode apagar/bloquear e o PC não pode suspender.
 3. Teste 1–10 registros antes de rodar tudo. Parar: __a.stop() (após o registro atual). Rodar de novo pula os já feitos.
-4. Erros na tela principal (matrícula não encontrada…) ficam como falha e o script segue; erros dentro da manutenção param tudo — veja a tela, Close sem salvar, rode de novo.
+4. Em caso de erro o registro fica como falha, a manutenção é fechada sem salvar e o script segue; só uma janela desconhecida para tudo (⛔) — resolva, Close sem salvar, rode de novo.
 5. Conferir: só abre a manutenção e compara, não altera nada.
 6. Gravar: console copy(__a.json()) → aqui "Colar" → "Gravar no Excel" → gera <nome>_resultado.xlsx (aba Execução + 4 colunas no fim de Lançamentos; verde = ok, vermelho = verificar, amarelo = divergente).
 
