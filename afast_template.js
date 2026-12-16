@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6.5   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v6.6   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -26,7 +26,7 @@
       clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, button: 0, buttons: type === 'mousedown' ? 1 : 0 })); };
   const click1 = (el) => { fire(el, 'mousedown'); fire(el, 'mouseup'); fire(el, 'click'); };
   const dbl = (el) => { click1(el); fire(el, 'mousedown', 2); fire(el, 'mouseup', 2); fire(el, 'click', 2); fire(el, 'dblclick', 2); };
-  const KC = { Enter: 13, ArrowDown: 40, PageDown: 34, PageUp: 33, F3: 114 };
+  const KC = { Enter: 13, ArrowDown: 40, PageDown: 34, PageUp: 33, F3: 114, Escape: 27 };
   const key = (el, k) => { for (const t of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(t, { key: k, code: k, keyCode: KC[k], which: KC[k], bubbles: true, cancelable: true, composed: true })); };
   const cap = (el) => (el.getAttribute('caption') || '').replace(/<[^>]+>/g, '').trim();
   const button = (re) => deepAll().filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => re.test(cap(x) || txt(x)));
@@ -182,7 +182,46 @@
     return [...g.shadowRoot.querySelectorAll('tbody tr')].filter((tr) => vis(tr) && txt(tr.children[ci]))
       .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
       .map((tr) => ({ tr, code: txt(tr.children[ci]), sel: tr.classList.contains('selected-row') || tr.classList.contains('lost-selected-row') })); };
+  // 关掉 ICD 窗口（Cancel/Close 按钮 → 右上角 × → Esc）
+  async function closeIcd() {
+    for (let i = 0; i < 3 && icdDlg(); i++) {
+      const d = icdDlg();
+      const b = deepAll(d).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^(cancel|cancelar|close|fechar|sair)$/i.test(cap(x) || txt(x)))
+        || deepAll(d).filter((x) => vis(x) && (/^[×✕xX]$/.test(txt(x)) || /close|fechar/i.test(x.getAttribute?.('aria-label') || '') || /(^|\s)(close|btn-close)(\s|$)/i.test(x.className?.baseVal ?? x.className ?? ''))).pop();
+      if (b) click1(inner(b)); else { const t = deepAll(d).find((x) => x.tagName === 'INPUT' && vis(x)) || d; key(t, 'Escape'); }
+      if (await waitFor(() => !icdDlg(), 4000)) break;
+      key(document.activeElement || d, 'Escape');
+      await waitFor(() => !icdDlg(), 3000);
+    }
+    await sleep(500);
+    return !icdDlg();
+  }
   async function setCid(seq, cid) {
+    try { return await setCidIcd(seq, cid); }
+    catch (e) {
+      if (!(e instanceof Stop) || !icdDlg() || popup()) throw e;
+      // ICD 窗口里搜不到 → 关掉窗口，直接在格子里输入代码（系统会自己校验）
+      L(T(`  ${e.message} → 关掉 ICD 窗口，改为直接在格子里输入 ${cid}`, `  ${e.message} → closing ICD, typing ${cid} straight into the cell`, `  ${e.message} → fechando a ICD, digitando ${cid} direto na célula`));
+      if (!(await closeIcd())) throw e;
+      await mIdle();
+      const key3 = (c) => norm(c).replace(/\./g, ''), want = key3(cid);
+      const q = want.length > 3 ? `${want.slice(0, 3)}.${want.slice(3)}` : want;
+      const ed = await openEditor(seq, 'Int.Cod.Des.');
+      if (!ed) throw e;
+      await typeInto(ed, q);
+      const got = await waitFor(() => { if (popup()) return 'popup'; const v = cellTxt(seq, 'Int.Cod.Des.'); return key3(v).startsWith(want) ? v : null; }, 8000);
+      if (got === 'popup' || !got) {
+        const p = popup();
+        if (p) { const b = deepAll(p).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^(close|fechar|ok)$/i.test(cap(x) || txt(x))); if (b) { click1(inner(b)); await waitFor(() => !popup(), 6000); } }
+        throw new Stop(T(`CID ${cid} 直接输入也没成功`, `typing CID ${cid} directly did not work either`, `digitar o CID ${cid} direto também não funcionou`) + (p ? ': ' + dlgText(p) : ''));
+      }
+      await sleep(500);
+      if (popup()) throw new Stop(T('填 CID 后出现弹窗，已停止：', 'popup after CID, stopped: ', 'janela após CID, parado: ') + dlgText(popup()));
+      L(T(`  直接输入成功：${got}`, `  typed directly: ${got}`, `  digitado direto: ${got}`));
+      return got;
+    }
+  }
+  async function setCidIcd(seq, cid) {
     let ed = await openEditor(seq, 'Int.Cod.Des.');
     if (!ed) throw new Stop(T('Int.Cod.Des.：没出现输入框', 'Int.Cod.Des.: no editor', 'Int.Cod.Des.: campo não abriu'));
     // 在输入框按 F3（TOTVS 标准查询快捷键）打开 ICD；没反应 → 等空闲后重新双击格子再按 F3 → 最后试放大镜
@@ -212,22 +251,27 @@
     const key3 = (c) => norm(c).replace(/\./g, '');
     const want = key3(cid);
     const q = want.length > 3 ? `${want.slice(0, 3)}.${want.slice(3)}` : want;
+    // 搜索后结果：第一行匹配；或被选中（定位到）的那一行匹配
+    const hit = () => { const rs = icdRows(d), ok = (r) => r && key3(r.code).startsWith(want); return ok(rs[0]) ? rs[0] : rs.find((r) => r.sel && ok(r)); };
     for (let i = 1; i <= 3; i++) {
+      await mIdle(); await waitFor(() => !dialogOf(sel)?.hasAttribute('blocked'), 8000);
       sel.focus();
       try { sh.value = q; } catch (e) { /* ignore */ }
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(sel, q);
       sel.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       sel.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-      if (sbtn) { sbtn.focus(); await sleep(1200); sbtn.click(); } else { await sleep(800); key(sel, 'Enter'); }
-      if (await waitFor(() => key3(icdRows(d)[0]?.code).startsWith(want), 6000)) break;
+      // 让输入框失去焦点，Protheus 才收下这个值；再点放大镜
+      sel.dispatchEvent(new FocusEvent('blur', { composed: true })); sel.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
+      if (sbtn) { sbtn.focus(); await sleep(1200); click1(sbtn); } else { await sleep(800); key(sel, 'Enter'); }
+      if (await waitFor(hit, 8000)) break;
+      await waitFor(() => !dialogOf(sel)?.hasAttribute('blocked'), 8000);
       sel.focus(); key(sel, 'Enter');
-      if (await waitFor(() => key3(icdRows(d)[0]?.code).startsWith(want), 6000)) break;
+      if (await waitFor(hit, 8000)) break;
       L(T(`  ICD 搜索 ${cid} 后第一行是「${icdRows(d)[0]?.code || '空'}」，第 ${i + 1} 次重试`, `  ICD search ${cid}: first row "${icdRows(d)[0]?.code || ''}", retry ${i + 1}`, `  ICD pesquisa ${cid}: primeira linha "${icdRows(d)[0]?.code || ''}", tentativa ${i + 1}`));
     }
     await sleep(800);
-    const rs = icdRows(d);
-    if (!key3(rs[0]?.code).startsWith(want)) throw new Stop(T(`ICD 里搜不到 ${cid}（第一行是「${rs[0]?.code || '空'}」），没点 OK`, `${cid} not found in ICD (first row "${rs[0]?.code || ''}"), OK not clicked`, `${cid} não encontrado na ICD (primeira linha "${rs[0]?.code || ''}"), OK não clicado`));
-    const first = rs[0];
+    const rs = icdRows(d), first = hit();
+    if (!first) throw new Stop(T(`ICD 里搜不到 ${cid}（第一行是「${rs[0]?.code || '空'}」），没点 OK`, `${cid} not found in ICD (first row "${rs[0]?.code || ''}"), OK not clicked`, `${cid} não encontrado na ICD (primeira linha "${rs[0]?.code || ''}"), OK não clicado`));
     if (!first.sel) { click1(first.tr.children[0]); await sleep(800); }
     L(T(`  ICD 选第一行：${first.code}`, `  ICD first row: ${first.code}`, `  ICD primeira linha: ${first.code}`));
     const ok = deepAll(d).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^ok$/i.test(cap(x) || txt(x)));
@@ -311,7 +355,7 @@
         // 没有弹窗 → 不保存、点 Close 关掉维护页，这条记失败，继续下一条（有不认识的弹窗才整体停）
         if (popup() || !(e instanceof Stop)) throw e;
         L(T(`  ⚠ ${e.message} → 不保存关闭维护页，继续下一条`, `  ⚠ ${e.message} → closing without saving, next record`, `  ⚠ ${e.message} → fechando sem salvar, próximo registro`));
-        try { document.activeElement?.blur?.(); await mIdle(); await closeMaint(); } catch (e2) { throw e; }
+        try { if (icdDlg() && !(await closeIcd())) throw e; document.activeElement?.blur?.(); await mIdle(); await closeMaint(); } catch (e2) { throw e; }
         P.phase = 'main';
         return ['fail', e.message + (P.confirmed ? T('（点过 Confirm，可能已保存，请检查）', ' (Confirm was clicked, may be saved: check)', ' (Confirm foi clicado, pode ter salvo: verifique)') : T('（没保存）', ' (not saved)', ' (não salvo)'))];
       }
@@ -543,6 +587,6 @@
   if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
   window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6.5 已加载：${DATA.length} 条记录。`, `v6.5 loaded: ${DATA.length} records.`, `v6.5 carregado: ${DATA.length} registros.`));
+  L(T(`v6.6 已加载：${DATA.length} 条记录。`, `v6.6 loaded: ${DATA.length} records.`, `v6.6 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();
