@@ -55,6 +55,7 @@ CLI: `python build.py <xlsx> <out.js> [zh|en|pt]`
 ## Build & test
 
 ```
+pip install -r requirements.txt   # openpyxl (+ pyinstaller to build the exe)
 python -m pytest tests -q      # fake data only
 node tests/test_js.mjs
 python build_exe.py            # → dist/ProtheusAfastamento.exe ; check: ProtheusAfastamento.exe --selftest <xlsx> <dir>
