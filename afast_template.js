@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6.6   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v6.7   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -96,7 +96,9 @@
   const NEW = '(new)';
   const allRows = () => [...mGrid().shadowRoot.querySelectorAll('tbody tr')].filter((tr) => tr.children[col('Sequence')] && tr.children[col('Absence Code')]);
   const newRow = () => { const rs = allRows(); return rs.find((tr) => !txt(tr.children[col('Sequence')])) || (rs.length === 1 ? rs[0] : undefined); };
-  const cellOf = (seq, name) => (seq === NEW ? newRow() : mRows().find((tr) => txt(tr.children[col('Sequence')]) === seq))?.children[col(name)];
+  // 同一个编号可能有两份 DOM 行（一份是隐藏的旧行）→ 优先用看得见的那行
+  const cellOf = (seq, name) => { if (seq === NEW) return newRow()?.children[col(name)];
+    const rs = mRows().filter((tr) => txt(tr.children[col('Sequence')]) === seq); return (rs.find(vis) || rs[0])?.children[col(name)]; };
   const cellTxt = (seq, name) => txt(cellOf(seq, name));
   const scroller = () => mGrid().shadowRoot.querySelector('.horizontal-scroll') || mGrid();
   const dialogOf = (el) => { for (let e = el; e; e = e.parentNode || e.host) if (e.tagName === 'WA-DIALOG') return e; return null; };
@@ -295,6 +297,32 @@
     if (!(await waitFor(() => !mGrid() || popup(), 15000))) throw new Stop(T('点 Close 后维护页没关', 'maintenance did not close after Close', 'manutenção não fechou após Close'));
     const p = popup(); if (p) throw new Stop(T('点 Close 后出现弹窗：', 'popup after Close: ', 'janela após Close: ') + dlgText(p));
     await waitFor(() => mainGrid(), 10000); await sleep(800);
+  }
+  // 出错后尽量回到主页面（不保存）：关 ICD / 关弹窗 / 点 Close，最多 4 次；回到主页面返回 true，继续下一条
+  async function bailOut() {
+    for (let i = 1; i <= 4; i++) {
+      L(T(`  ↩ 不保存退出维护页，第 ${i} 次`, `  ↩ leaving maintenance without saving, attempt ${i}`, `  ↩ saindo da manutenção sem salvar, tentativa ${i}`));
+      try {
+        if (icdDlg()) await closeIcd();
+        const p = popup();
+        if (p) {
+          const t = dlgText(p), bs = deepAll(p).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)), by = (re) => bs.find((x) => re.test(cap(x) || txt(x)));
+          L(T('  弹窗：', '  popup: ', '  janela: ') + t);
+          // 问「不保存退出/放弃修改？」→ Yes；问「要保存吗？」→ No；其他提示 → Close/OK
+          // 「There are changes not saved in the form!」→ Exit page（绝不点 Save / Continue editing）
+          const b = /without sav|sem salvar|not saved|não salv|discard|descart|abandon|lose|perder/i.test(t) ? by(/^(yes|sim|exit page|exit|sair( da página| da pagina)?|abandonar|descartar|discard)$/i)
+            : /save|salvar|gravar/i.test(t) ? by(/^(no|não|nao)$/i) : by(/^(close|fechar|ok)$/i);
+          if (b) { click1(inner(b)); await waitFor(() => !popup(), 6000); await sleep(800); } else key(document.activeElement || document.body, 'Escape');
+        } else if (mGrid()) {
+          document.activeElement?.blur?.(); await mIdle();
+          const cb = button(/^(close|fechar)$/i); if (cb) click1(inner(cb));
+          await waitFor(() => !mGrid() || popup(), 15000);
+        }
+        if (!mGrid() && !popup() && await waitFor(() => mainGrid(), 10000)) { await sleep(800); P.phase = 'main'; return true; }
+      } catch (e) { /* 再试 */ }
+      await sleep(1000);
+    }
+    return false;
   }
   async function openPerson(d) {
     P.phase = 'main';
@@ -525,7 +553,9 @@
         catch (e) {
           st = 'fail'; det = e.message || String(e);
           if (!(e instanceof Stop)) console.error(e);
-          if (P.phase === 'maint') {
+          if (P.phase === 'maint' && await bailOut()) {
+            det += P.confirmed ? T('（点过 Confirm，请检查）', ' (Confirm was clicked: check)', ' (Confirm foi clicado: verifique)') : T('（没保存）', ' (not saved)', ' (não salvo)');
+          } else if (P.phase === 'maint') {
             results[d.r] = { r: d.r, reg: d.reg, nome: d.nome, status: st, det, t: now() }; save();
             L(`  ⛔ ${det}`);
             L(T('⛔ 维护页还开着，整体停止。请看页面处理（不保存就点 Close），再运行 __a.start() 会从这条继续',
@@ -587,6 +617,6 @@
   if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
   window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6.6 已加载：${DATA.length} 条记录。`, `v6.6 loaded: ${DATA.length} records.`, `v6.6 carregado: ${DATA.length} registros.`));
+  L(T(`v6.7 已加载：${DATA.length} 条记录。`, `v6.7 loaded: ${DATA.length} records.`, `v6.7 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();

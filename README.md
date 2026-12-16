@@ -13,7 +13,7 @@ Lança os afastamentos de uma planilha no Protheus "Leave File": a ferramenta ge
 4. **CID** (Int.Cod.Des.): empty → skip; otherwise F3 → Standard Query ICD → search → first row → OK
 5. **Confirm** → "Success record changed" → Close
 
-On an error the record is marked failed, the maintenance page is closed without saving and the run continues; dates that overlap an existing leave are skipped (⚠ overlap). Only an unknown popup stops the run so a person can look. A read-only **check** mode re-opens each record and compares days / end date / CID and flags duplicates.
+On an error the record is marked failed, the maintenance page is closed without saving and the run continues; dates that overlap an existing leave are skipped (⚠ overlap). Popups are handled too (Close/OK; "changes not saved" → Exit page, never Save), so the run goes on; it only stops if it cannot get back to the main page after 4 tries. A read-only **check** mode re-opens each record and compares days / end date / CID and flags duplicates.
 
 ## Input · 输入 · Entrada
 
