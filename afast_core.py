@@ -14,7 +14,8 @@ ORIG = 'Linha original'
 COLS = ['Lote', 'Matrícula', 'Colaborador', 'Código Ausência', 'Data Afastamento', 'Dias', 'Data Fim', 'CID', 'Status']
 
 # 状态码 → 三语文字（和 afast_template.js 里的 ST / CK 一致）
-ST = {'ok': ('✅ 成功', '✅ Done', '✅ Lançado'), 'exists': ('➖ 已存在', '➖ Already there', '➖ Já existia'), 'fail': ('❌ 失败', '❌ Failed', '❌ Falhou')}
+ST = {'ok': ('✅ 成功', '✅ Done', '✅ Lançado'), 'exists': ('➖ 已存在', '➖ Already there', '➖ Já existia'),
+      'overlap': ('⚠ 日期重叠', '⚠ Overlap', '⚠ Sobreposto'), 'fail': ('❌ 失败', '❌ Failed', '❌ Falhou')}
 CK = {'ok': ('✅ 已录', '✅ Recorded', '✅ Lançado'), 'missing': ('❌ 没录', '❌ Missing', '❌ Não lançado'), 'diff': ('⚠ 不一致', '⚠ Mismatch', '⚠ Divergente'),
       'notfound': ('❓ 查不到', '❓ Not found', '❓ Não encontrado'), 'error': ('❓ 出错', '❓ Error', '❓ Erro')}
 OLD = {'成功': 'ok', '已存在': 'exists', '失败': 'fail', '✅已录': 'ok', '❌没录': 'missing', '⚠不一致': 'diff', '❓查不到': 'notfound', '❓出错': 'error'}
@@ -119,7 +120,7 @@ def writeback(xlsx, text, lang='pt', out=None):
             ws.cell(r, c_chk, CK.get(c['st'], (c['st'],) * 3)[li])
             ws.cell(r, c_cdet, c.get('det', ''))
         good = (c['st'] == 'ok') if c else (v and v['status'] in ('ok', 'exists'))
-        fill = GREEN if good else (YELLOW if c and c['st'] == 'diff' else RED)
+        fill = GREEN if good else (YELLOW if (c and c['st'] == 'diff') or (not c and v and v['status'] == 'overlap') else RED)
         for k in (c_res, c_det, c_chk, c_cdet):
             ws.cell(r, k).fill = fill
 

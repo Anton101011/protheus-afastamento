@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6.3   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v6.4   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -178,7 +178,7 @@
   const isIcd = (x) => x.tagName === 'WA-TGRID' && vis(x) && heads(x).some((h) => /^I\.?C\.?D\.?$/i.test(h));
   const icdDlg = () => dialogs().filter((d) => deepAll(d).some(isIcd)).sort((a, b) => deepAll(a).length - deepAll(b).length)[0];
   const icdGrid = (d) => deepAll(d).find(isIcd);
-  const icdRows = (d) => { const g = icdGrid(d), ci = heads(g).findIndex((h) => /^I\.?C\.?D\.?$/i.test(h));
+  const icdRows = (d) => { const g = icdGrid(d); if (!g) return []; const ci = heads(g).findIndex((h) => /^I\.?C\.?D\.?$/i.test(h));
     return [...g.shadowRoot.querySelectorAll('tbody tr')].filter((tr) => vis(tr) && txt(tr.children[ci]))
       .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
       .map((tr) => ({ tr, code: txt(tr.children[ci]), sel: tr.classList.contains('selected-row') || tr.classList.contains('lost-selected-row') })); };
@@ -289,7 +289,24 @@
   }
   const lastVisualSeq = () => { const rs = mRows().filter(vis).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top); return rs.length ? txt(rs.at(-1).children[col('Sequence')]) : null; };
 
+  // 「Different entry for the same date or leave interval is not allowed」：和已有记录日期重叠 → 不新增，跳过这条
+  const OVL = /different entry for the same date|leave interval is not allowed|mesma data|intervalo de afastamento/i;
+  const ymd = (s) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? `${m[3]}-${m[1]}-${m[2]}` : ''; };   // MM/DD/YYYY → YYYY-MM-DD
   async function run(d) {
+    try { return await run0(d); }
+    catch (e) {
+      if (P.phase !== 'maint') throw e;
+      const p = await waitFor(() => { const x = popup(); return x && OVL.test(dlgText(x)) ? x : null; }, 3000);
+      if (!p) throw e;
+      L(T('  系统提示：这段日期已有请假记录 → 关提示、不保存关维护页，跳过这条', '  system: another leave already covers these dates → close the message, close without saving, skip', '  sistema: já existe afastamento nessas datas → fechar a mensagem, sair sem salvar, pular'));
+      const b = deepAll(p).filter((x) => x.tagName === 'WA-BUTTON' && vis(x)).find((x) => /^(close|fechar|ok)$/i.test(cap(x) || txt(x)));
+      if (!b) throw e;
+      click1(inner(b)); await waitFor(() => !popup(), 6000); await sleep(800); await mIdle();
+      await closeMaint(); P.phase = 'main';
+      return ['overlap', T('系统提示同一日期/区间已有记录，没保存', 'system says another entry already covers this date/interval; not saved', 'o sistema diz que já existe registro nessa data/intervalo; não salvo')];
+    }
+  }
+  async function run0(d) {
     const [y, m, dd] = d.ini.split('-');
     const mdy = `${m}/${dd}/${y}`;
     const [fy, fm, fd] = d.fim.split('-');
@@ -300,6 +317,12 @@
 
     // 防重复：同代码、同开始日已存在 → 不新增
     const dupSeq = [...seen].find(([, v]) => v.aus === d.aus && v.dt === mdy)?.[0];
+    if (!dupSeq) {
+      // 和已有任何记录的日期区间重叠（结束日空就按开始日一天算）→ 系统不让录，提前跳过
+      const ov = [...seen].find(([, v]) => { const a = ymd(v.dt); if (!a) return false; const b = ymd(v.fim) || a; return a <= d.fim && b >= d.ini; });
+      if (ov) { const [sq, v] = ov; await closeMaint(); P.phase = 'main';
+        return ['overlap', T(`和已有记录 Seq ${sq}（${v.aus} ${v.dt}~${v.fim}）日期重叠，没新增`, `overlaps existing Seq ${sq} (${v.aus} ${v.dt}–${v.fim}), nothing added`, `sobrepõe o registro Seq ${sq} (${v.aus} ${v.dt}–${v.fim}), nada incluído`)]; }
+    }
     if (dupSeq) { await closeMaint(); P.phase = 'main'; return ['exists', T(`系统已有 ${d.aus} ${mdy}（Sequence ${dupSeq}），没新增`, `system already has ${d.aus} ${mdy} (Sequence ${dupSeq}), nothing added`, `o sistema já tem ${d.aus} ${mdy} (Sequência ${dupSeq}), nada incluído`)]; }
 
     // 新增一行：翻到底 → 点屏幕上最低的一行 → 向下箭头
@@ -380,7 +403,7 @@
 
   // ---------- 批量 batch ----------
   // 状态码（和语言无关）；旧版本存的中文状态自动转换
-  const ST = { ok: T('✅ 成功', '✅ Done', '✅ Lançado'), exists: T('➖ 已存在', '➖ Already there', '➖ Já existia'), fail: T('❌ 失败', '❌ Failed', '❌ Falhou') };
+  const ST = { ok: T('✅ 成功', '✅ Done', '✅ Lançado'), exists: T('➖ 已存在', '➖ Already there', '➖ Já existia'), overlap: T('⚠ 日期重叠', '⚠ Overlap', '⚠ Sobreposto'), fail: T('❌ 失败', '❌ Failed', '❌ Falhou') };
   const CK = { ok: T('✅ 已录', '✅ Recorded', '✅ Lançado'), missing: T('❌ 没录', '❌ Missing', '❌ Não lançado'), diff: T('⚠ 不一致', '⚠ Mismatch', '⚠ Divergente'),
     notfound: T('❓ 查不到', '❓ Not found', '❓ Não encontrado'), error: T('❓ 出错', '❓ Error', '❓ Erro') };
   const OLD = { '成功': 'ok', '已存在': 'exists', '失败': 'fail', '✅已录': 'ok', '❌没录': 'missing', '⚠不一致': 'diff', '❓查不到': 'notfound', '❓出错': 'error' };
@@ -394,7 +417,7 @@
   save(); csave();
   const now = () => new Date().toLocaleString('pt-BR');
   const ctl = { stopping: false, running: false };
-  const DONE = ['ok', 'exists'];
+  const DONE = ['ok', 'exists', 'overlap'];   // 重叠的也不再重跑，但会列在「需要人工看」里
 
   const pick = ({ rows, lote, from, to } = {}) => DATA.filter((d) => (!rows || rows.includes(d.r)) && (!lote || d.lote === lote) && (!from || d.r >= from) && (!to || d.r <= to));
   // 脚本按英文界面的列名/按钮工作；葡语等界面找不到主表格 → 马上停，别把每条都记成失败
@@ -460,7 +483,7 @@
   function summary() {
     const c = {}; for (const v of Object.values(results)) c[ST[v.status] || v.status] = (c[ST[v.status] || v.status] || 0) + 1;
     L(T(`累计结果（共 ${DATA.length} 条）：`, `totals (${DATA.length} records):`, `totais (${DATA.length} registros):`), JSON.stringify(c));
-    const bad = Object.values(results).filter((v) => !DONE.includes(v.status));
+    const bad = Object.values(results).filter((v) => !['ok', 'exists'].includes(v.status));
     if (bad.length) L(T('需要人工看：', 'needs a look:', 'verificar:') + '\n' + bad.map((v) => `  ${T('第', 'row', 'linha')} ${v.r} ${v.reg} ${v.nome}: ${v.det}`).join('\n'));
     return c;
   }
@@ -502,6 +525,6 @@
   if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
   window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6.3 已加载：${DATA.length} 条记录。`, `v6.3 loaded: ${DATA.length} records.`, `v6.3 carregado: ${DATA.length} registros.`));
+  L(T(`v6.4 已加载：${DATA.length} 条记录。`, `v6.4 loaded: ${DATA.length} records.`, `v6.4 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();

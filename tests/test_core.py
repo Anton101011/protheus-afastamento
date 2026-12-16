@@ -106,3 +106,12 @@ def test_split_and_writeback(xlsx, tmp_path):
     head = [c.value for c in ws[1]]
     assert ws.cell(4, head.index('Resultado TOTVS') + 1).value == '✅ 成功'    # 第 5 行在拆分文件里是第 4 行
     assert stats == {'✅ 成功': 1}
+
+
+def test_overlap_label(xlsx):
+    text = json.dumps({'results': {'2': {'status': 'overlap', 'det': 'Seq 001', 't': ''}}})
+    out, stats = core.writeback(xlsx, text, 'en')
+    assert stats == {'⚠ Overlap': 1}
+    ws = openpyxl.load_workbook(out)['Lançamentos']
+    head = [c.value for c in ws[1]]
+    assert ws.cell(2, head.index('Resultado TOTVS') + 1).fill.fgColor.rgb.endswith('FFF2CC')
