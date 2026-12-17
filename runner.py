@@ -1,0 +1,116 @@
+"""自动驾驶：每个窗口一个后台线程。连接 → 注入脚本 → 等登录 → 开跑 → 每隔几秒读进度；刷新/掉线自动重注入续跑，全程记事件日志。"""
+import threading
+import time
+from datetime import datetime
+
+import cdp
+
+# state: connecting 连接中 | login 等登录 | running 运行中 | paused 已暂停 | stalled 卡住 | stopped 中途停了 | disconnected 断线 | done 完成
+
+
+class Worker(threading.Thread):
+    def __init__(self, k, script, cmd, exe, profile, port, url='about:blank', tick=3, stall=180, headless=False):
+        super().__init__(daemon=True)
+        self.k, self.script, self.cmd, self.exe, self.profile, self.port, self.url = k, script, cmd, exe, profile, port, url
+        self.tick, self.stall, self.headless = tick, stall, headless
+        self.state, self.prog, self.log, self.tab, self.page_url = 'connecting', None, [], None, None
+        self._quit = self._paused = self._issued = self._injected = self._closed = False
+        self._open, self._last_change, self._sig = True, time.time(), None
+
+    def ev(self, event, detail=''):
+        self.log.append((datetime.now().strftime('%d/%m %H:%M:%S'), event, detail))
+
+    # ---------- 界面按钮 ----------
+    def pause(self):
+        self._paused = True
+        self._js('window.__a && window.__a.stop()')
+        self.ev('pause')
+
+    def resume(self):
+        self._paused = self._issued = False
+        self.ev('resume')
+
+    def reopen(self):
+        self._open = True
+
+    def hide(self):
+        self._js_tab(lambda t: t.show('minimized'))
+
+    def show(self):
+        self._js_tab(lambda t: t.show('normal'))
+
+    def stop(self):
+        """只停这个线程；浏览器里的脚本照常跑完（工具重开后能再连上）。"""
+        self._quit = True
+
+    def close_browser(self):
+        self._quit = True
+        if self.tab:
+            self.tab.close()
+
+    def _js(self, js):
+        return self._js_tab(lambda t: t.eval(js))
+
+    def _js_tab(self, fn):
+        try:
+            return fn(self.tab) if self.tab else None
+        except cdp.CDPError:
+            return None
+
+    # ---------- 主循环 ----------
+    def run(self):
+        while not self._quit:
+            try:
+                self.step()
+            except cdp.CDPError as e:
+                if self.tab and not self.tab.alive():
+                    self.tab, self.state, self._open = None, 'disconnected', False
+                    self.ev('disconnected', str(e)[:120])
+                else:
+                    self.tab = None   # 标签页换了 / 连接断了：下一轮重连
+            time.sleep(self.tick)
+
+    def step(self):
+        if not self.tab:
+            self.tab = cdp.Tab.attach(self.port)
+            if not self.tab:
+                if not self._open:
+                    return
+                self.tab = cdp.Tab.launch(self.exe, self.port, self.profile, self.url, self.headless)
+                self.ev('open')
+            self._open = True
+            self.tab.focus_emulation()
+        t = self.tab
+        if not t.eval('!!(window.__a && window.__a.progress)'):
+            try:
+                t.eval(self.script)
+            except cdp.CDPError:     # 登录页等（还没进 Protheus）
+                self.state = 'login'
+                return
+            self.ev('reinject' if self._injected else 'inject')
+            self._injected, self._issued = True, False
+        if not t.eval('window.__a.ready()'):
+            self.state = 'login'
+            return
+        if not self.page_url:
+            self.page_url = t.url()
+        p = self.prog = t.eval('window.__a.progress()')
+        sig = (p['done'], p['cur'])
+        if sig != self._sig:
+            self._sig, self._last_change = sig, time.time()
+        if p['running']:
+            if time.time() - self._last_change > self.stall:
+                if self.state != 'stalled':
+                    self.ev('stalled', f"row {p['cur']}")
+                self.state = 'stalled'
+            else:
+                self.state = 'paused' if self._paused else 'running'
+        elif self._paused:
+            self.state = 'paused'
+        elif not self._issued:
+            t.eval(self.cmd)
+            self._issued, self.state, self._last_change = True, 'running', time.time()
+            self.ev('start', f"{p['done']}/{p['n']}")
+        elif self.state not in ('done', 'stopped'):
+            self.state = 'done' if p['done'] >= p['n'] else 'stopped'
+            self.ev(self.state, f"{p['done']}/{p['n']}")

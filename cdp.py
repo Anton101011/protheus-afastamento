@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import subprocess
+import threading
 import time
 import urllib.request
 
@@ -30,6 +31,13 @@ def find_browsers():
     return out
 
 
+def free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
 def _http(port, path, method='GET'):
     req = urllib.request.Request(f'http://127.0.0.1:{port}{path}', method=method)
     with urllib.request.urlopen(req, timeout=2) as r:
@@ -38,7 +46,7 @@ def _http(port, path, method='GET'):
 
 class Tab:
     def __init__(self, port, proc=None):
-        self.port, self.proc, self.ids = port, proc, itertools.count(1)
+        self.port, self.proc, self.ids, self.lock = port, proc, itertools.count(1), threading.Lock()
         pages = [t for t in _http(port, '/json/list') if t['type'] == 'page' and not t['url'].startswith('devtools://')]
         t = pages[0] if pages else _http(port, '/json/new?about:blank', 'PUT')
         self.ws = websocket.create_connection(t['webSocketDebuggerUrl'], timeout=30, suppress_origin=True)
@@ -67,6 +75,14 @@ class Tab:
             return None
 
     def send(self, method, timeout=30, **params):
+        if not self.lock.acquire(timeout=timeout + 5):   # 界面线程和后台线程共用一个连接；拿不到锁也不无限等
+            raise CDPError(f'{method}: busy')
+        try:
+            return self._send(method, timeout, params)
+        finally:
+            self.lock.release()
+
+    def _send(self, method, timeout, params):
         i = next(self.ids)
         try:
             self.ws.settimeout(timeout)
