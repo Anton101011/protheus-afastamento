@@ -21,9 +21,9 @@ Excel sheet `Lançamentos` with columns `Lote, Matrícula, Colaborador, Código 
 
 ## Use · 使用 · Uso
 
-1. `ProtheusAfastamento.exe` (or `python app.pyw`) → choose the Excel → choose range / mode → **Copy script**
+1. `ProtheusAfastamento.exe` (or `python app.pyw`) → choose the Excel → pick **Enter / Check** and the number of windows (1–6) → **Build scripts** → one card per window with **Copy script**
 2. Protheus → Leave File main page → F12 → Console → paste → Enter → click an empty spot on the page (it needs focus)
-3. Console: `copy(__a.json())` → tool: **Paste & add** (once per window) → **Write to Excel** → `<name>_resultado.xlsx` (the original file is untouched):
+3. When a window finishes: console `copy(__a.json())` → tool: **Paste result** on that window's card (a result from another window is refused) → **Build summary Excel** (bottom bar, shows the counts) → `<name>_resultado.xlsx` (the original file is untouched):
    - `Revisão manual` (first sheet): records that need a person, with the reason and suggested action (中文 · Português)
    - `Resultado resumo`: counts per lote
    - `Lançamentos`: 4 result columns (+ 4 Portuguese columns when the tool is not in Portuguese), green = ok, red = look, yellow = mismatch
@@ -31,7 +31,7 @@ Excel sheet `Lançamentos` with columns `Lote, Matrícula, Colaborador, Código 
 
 ### Several browser windows · 多窗口 · Várias janelas
 
-Set **Browser windows in parallel** to 2–6. The list is split by person (one employee is never in two parts), each part gets its own script and its own localStorage key (`afast_results_w1`, `_w2`…), so windows never overwrite each other. Paste one part per Chrome window (each logged in, focus emulation on), then add each window's `copy(__a.json())` to the tool and write back once. Check mode on a fresh window checks every record (`check({all: true})`).
+Set **Browser windows in parallel** to 2–6. The list is split by person (one employee is never in two parts), each part gets its own script and its own localStorage key (`afast_results_w1`, `_w2`…), so windows never overwrite each other. Paste one part per Chrome window (each logged in, focus emulation on), then paste each window's `copy(__a.json())` on its card and build the summary once. The split and the pasted results are kept if the tool is closed. Check mode on a fresh window checks every record (`check({all: true})`).
 
 ### Keep it running · 保持运行 · Manter rodando
 

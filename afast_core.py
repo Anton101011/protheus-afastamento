@@ -157,6 +157,20 @@ def advice(det):
     return '人工查看', 'Verificar à mão'
 
 
+def summarize(res, chk, rows=None):
+    """按状态计数（只算 rows 里的行）：ok / exists / overlap / fail / review（要人工看的，规则和写回时的「Revisão manual」一样）。"""
+    out = {'ok': 0, 'exists': 0, 'overlap': 0, 'fail': 0, 'review': 0}
+    for k in (set(res) | set(chk)):
+        if rows is not None and k not in rows:
+            continue
+        st, cs = (res.get(k) or {}).get('status'), (chk.get(k) or {}).get('st')
+        if st in out:
+            out[st] += 1
+        if not ((cs == 'ok') if cs else st in ('ok', 'exists')):
+            out['review'] += 1
+    return out
+
+
 def _lab(table, code, li):
     return table.get(code, (code,) * 3)[li] if code else ''
 

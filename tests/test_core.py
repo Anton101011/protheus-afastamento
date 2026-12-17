@@ -183,3 +183,10 @@ def test_writeback_v7_sheets(xlsx):
     # 葡语界面不重复加葡语列
     out2, _ = core.writeback(xlsx, [t1, t2], 'pt', xlsx.with_name('pt.xlsx'))
     assert not any(str(c.value).endswith('(PT)') for c in openpyxl.load_workbook(out2)['Lançamentos'][1])
+
+
+def test_summarize():
+    res = {2: {'status': 'ok'}, 3: {'status': 'fail'}, 4: {'status': 'exists'}, 5: {'status': 'overlap'}}
+    chk = {4: {'st': 'diff'}, 6: {'st': 'ok'}}
+    assert core.summarize(res, chk) == {'ok': 1, 'exists': 1, 'overlap': 1, 'fail': 1, 'review': 3}
+    assert core.summarize(res, chk, rows={2, 3}) == {'ok': 1, 'exists': 0, 'overlap': 0, 'fail': 1, 'review': 1}
