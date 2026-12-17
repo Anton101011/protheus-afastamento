@@ -10,3 +10,4 @@ probe_days.js
 *.xlsx
 *.txt
 PROJECT_NOTES.local.md
+.superpowers/
