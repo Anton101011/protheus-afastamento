@@ -19,6 +19,8 @@ import runner
 from texts import TX
 
 RES = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+_U = RES / 'default_url.txt'   # 可选：本机放一个登录网址，打包时带进 exe（不进仓库）
+DEFAULT_URL = _U.read_text(encoding='utf-8').strip() if _U.exists() else 'about:blank'
 APPDIR = Path(os.environ.get('PA_APPDIR') or Path(os.environ.get('APPDATA', Path.home())) / 'ProtheusAfastamento')
 CFG, SESSION = APPDIR / 'settings.json', APPDIR / 'session.json'
 LANGS = {'中文': 'zh', 'English': 'en', 'Português': 'pt'}
@@ -391,7 +393,7 @@ class App:
         if not exe:
             return
         w = self.workers[p['k']] = runner.Worker(p['k'], Path(p['path']).read_text(encoding='utf-8'), p['cmd'], exe, APPDIR / 'profiles' / f"w{p['k']}",
-                                                 9300 + p['k'], self.cfg.get('url') or 'about:blank', launch=launch, armed=arm)
+                                                 9300 + p['k'], self.cfg.get('url') or DEFAULT_URL, launch=launch, armed=arm)
         w.log = list(p.get('log') or [])
         w.start()
         p['started'], p['armed'] = True, arm

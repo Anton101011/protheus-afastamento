@@ -68,6 +68,7 @@ pip install -r requirements.txt   # openpyxl, ttkbootstrap, websocket-client, an
 python -m pytest tests -q      # fake data only; test_cdp / test_runner start a headless Chrome/Edge on a local page
 for t in tests/*.mjs; do node $t; done
 python build_exe.py            # → dist/ProtheusAfastamento.exe ; check: ProtheusAfastamento.exe --selftest <xlsx> <dir>
+# optional: put your Protheus login URL in default_url.txt (git-ignored) and the built exe opens it in new browser windows
 ```
 
 Never commit real employee data: generated scripts, spreadsheets and probes are git-ignored.
