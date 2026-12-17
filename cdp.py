@@ -14,7 +14,7 @@ PATHS = {'chrome': [r'%ProgramFiles%\Google\Chrome\Application\chrome.exe', r'%P
          'edge': [r'%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe', r'%ProgramFiles%\Microsoft\Edge\Application\msedge.exe']}
 # 后台不节流：窗口最小化 / 被挡住也照常跑
 FLAGS = ['--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-         '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion']
+         '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion,LocalNetworkAccessChecks']
 
 
 class CDPError(Exception):

@@ -54,3 +54,9 @@ def test_minimize(tmp_path):
         assert t.window_state() == 'normal'
     finally:
         t.close()
+
+
+def test_flags_allow_local_webagent():
+    # Protheus 网页要连本机 WebAgent（ws://127.0.0.1:21021）；新配置下 Chrome 会拦截“本机网络访问”
+    feats = [f for f in cdp.FLAGS if f.startswith('--disable-features=')]
+    assert len(feats) == 1 and 'LocalNetworkAccessChecks' in feats[0].split('=', 1)[1].split(',')
