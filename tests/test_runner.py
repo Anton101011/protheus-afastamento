@@ -118,3 +118,20 @@ def test_attach_only_does_not_launch(tmp_path):
         assert w.tab is None and 'open' not in [e for _, e, _ in w.log]
     finally:
         w.stop()
+
+
+def test_open_only_waits_for_go(tmp_path):
+    # 「打开浏览器」：页面就绪也不自己开跑（登录要几分钟），点「开始」后才跑
+    w = runner.Worker(5, FAKE, 'window.__a.start({});', next(iter(BR.values())), tmp_path / 't', cdp.free_port(), PAGE, tick=0.2, headless=True, armed=False)
+    w.start()
+    try:
+        wait(w, lambda: w.state == 'ready')
+        time.sleep(1.5)
+        assert w.state == 'ready' and w.prog['done'] == 0 and not w.prog['running']
+        assert 'start' not in [e for _, e, _ in w.log]
+        w.go()
+        wait(w, lambda: w.state == 'done')
+        assert w.prog['done'] == 5 and w.armed
+    finally:
+        w.stop()
+        w.close_browser()

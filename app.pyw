@@ -25,7 +25,7 @@ LANGS = {'中文': 'zh', 'English': 'en', 'Português': 'pt'}
 BG, CARD, LINE, INK, MUTED, ACCENT, OK, WARN, BAD, SOFT = '#F5F7FB', '#FFFFFF', '#E6E9F0', '#0F172A', '#64748B', '#2563EB', '#16A34A', '#D97706', '#DC2626', '#EEF2FF'
 UI = 'Microsoft YaHei UI'
 F_T, F_H, F_B, F_S, F_N = (UI, 15, 'bold'), (UI, 11, 'bold'), (UI, 10), (UI, 9), ('Segoe UI Semibold', 17)
-PILL = {'idle': MUTED, 'connecting': ACCENT, 'login': WARN, 'running': ACCENT, 'paused': MUTED, 'stalled': BAD, 'stopped': WARN, 'disconnected': BAD, 'done': OK, 'manual': OK}
+PILL = {'idle': MUTED, 'connecting': ACCENT, 'login': WARN, 'ready': OK, 'running': ACCENT, 'paused': MUTED, 'stalled': BAD, 'stopped': WARN, 'disconnected': BAD, 'done': OK, 'manual': OK}
 GOOD, MID = {'ok', 'exists'}, {'overlap', 'diff'}
 
 
@@ -75,7 +75,7 @@ class App:
                 self.parts, self.last = s.get('parts', []), s.get('last')
                 for p in self.parts:
                     if p.get('started'):
-                        self.start_worker(p, launch=False)     # 工具重开：连回还开着的浏览器
+                        self.start_worker(p, launch=False, arm=p.get('armed', True))     # 工具重开：连回还开着的浏览器
         self.build()
         self.tick()
 
@@ -133,12 +133,15 @@ class App:
         r1 = tk.Frame(c, bg=CARD)
         r1.pack(fill='x')
         tb.Button(r1, text=self.t('change') if self.data else self.t('pick'), bootstyle='secondary-outline' if self.data else 'primary', command=self.pick).pack(side='left')
-        self.lab(r1, Path(self.cfg['xlsx']).name if self.data else self.t('nofile'), F_H if self.data else F_B, INK if self.data else MUTED).pack(side='left', padx=12)
+        info = tk.Frame(r1, bg=CARD)       # 文件名 + 下面一行小字统计：第一行留给按钮
+        info.pack(side='left', padx=12)
+        self.lab(info, Path(self.cfg['xlsx']).name if self.data else self.t('nofile'), F_H if self.data else F_B, INK if self.data else MUTED).pack(anchor='w')
         tb.Button(r1, text=self.t('start'), bootstyle='primary', width=10, command=self.start_all).pack(side='right')
+        tb.Button(r1, text=self.t('open_b'), bootstyle='primary-outline', command=lambda: self.start_all(False)).pack(side='right', padx=(0, 8))
         if self.data:
             d = self.data
-            self.lab(r1, f"{len(d)} {self.t('stat_n')} · {len({x['lote'] for x in d})} {self.t('stat_l')} · {sum(1 for x in d if not x['cid'])} {self.t('stat_c')} · "
-                         f"{self.t('stat_r')} {d[0]['r']}–{d[-1]['r']}").pack(side='left', padx=(4, 12))
+            self.lab(info, f"{len(d)} {self.t('stat_n')} · {len({x['lote'] for x in d})} {self.t('stat_l')} · {sum(1 for x in d if not x['cid'])} {self.t('stat_c')} · "
+                         f"{self.t('stat_r')} {d[0]['r']}–{d[-1]['r']}").pack(anchor='w')
             sel = self.selection(quiet=True)
             rng = self.t('adv_sel').format(n=len(sel)) if sel is not None and len(sel) != len(d) else self.t('adv_all').format(n=len(d))
             tb.Button(r1, text=f"{self.t('adv')}: {rng} {'▴' if self.adv_open else '▾'}", bootstyle='link', command=self.toggle_adv).pack(side='left')
@@ -259,6 +262,8 @@ class App:
             w, card, now = self.workers.get(p['k']), self.cards.get(p['k']), time.time()
             if w and w.prog:
                 p['res'], p['got'], p['counts'], p['log'] = w.prog['json'], w.prog['done'], w.prog['counts'], w.log[-200:]
+            if w:
+                p['armed'] = w.armed
                 if w.page_url and self.cfg.get('url') != w.page_url:
                     self.cfg['url'] = w.page_url
                     save_json(CFG, self.cfg)
@@ -284,7 +289,7 @@ class App:
                 rate = (p['got'] - d0) / max(1, now - t0)
                 eta = self.t('w_eta').format(e=mmss(now - t0), r=mmss((p['n'] - p['got']) / rate) if rate else '…')
             card['l3'].configure(text=eta)
-            act = 'b_open' if st in ('idle', 'disconnected', 'manual') else 'b_resume' if st in ('paused', 'stopped') else 'b_pause'
+            act = 'b_open' if st in ('idle', 'disconnected', 'manual') else 'b_go' if st == 'ready' or (st == 'login' and not w.armed) else 'b_resume' if st in ('paused', 'stopped') else 'b_pause'
             card['main'].configure(text=self.t(act), state='disabled' if st == 'done' else 'normal', command=lambda p=p, a=act: self.act(p, a))
             hid = p['k'] in self.hidden
             card['vis'].configure(text=self.t('b_show' if hid else 'b_hide'), state='normal' if w and w.tab else 'disabled', command=lambda p=p: self.toggle_vis(p))
@@ -346,7 +351,8 @@ class App:
         return [d for d in self.data if (not rows or d['r'] in rows) and (not num['lote'] or d['lote'] == num['lote'])
                 and (not num['from'] or d['r'] >= num['from']) and (not num['to'] or d['r'] <= num['to'])]
 
-    def start_all(self):
+    def start_all(self, arm=True):
+        """arm=False：只打开浏览器等登录；arm=True：开始（还没开的先打开，就绪后马上跑）。"""
         if not self.data:
             return messagebox.showwarning(self.t('title'), self.t('no_xlsx'))
         sel = self.selection()
@@ -372,27 +378,30 @@ class App:
             self.cfg['browser'] = self.vars['browser'].get()
             save_json(CFG, self.cfg)
             for p in self.parts:
-                self.start_worker(p)
+                self.start_worker(p, arm=arm)
         self.save_session()
         self.build()
 
-    def start_worker(self, p, launch=True):
+    def start_worker(self, p, launch=True, arm=True):
         w = self.workers.get(p['k'])
         if w and w.is_alive():
-            return w.reopen() or w.resume()
+            w.reopen()
+            return arm and (w.resume() if w.armed else w.go())
         exe = self.browsers.get(self.cfg.get('browser')) or next(iter(self.browsers.values()), None)
         if not exe:
             return
         w = self.workers[p['k']] = runner.Worker(p['k'], Path(p['path']).read_text(encoding='utf-8'), p['cmd'], exe, APPDIR / 'profiles' / f"w{p['k']}",
-                                                 9300 + p['k'], self.cfg.get('url') or 'about:blank', launch=launch)
+                                                 9300 + p['k'], self.cfg.get('url') or 'about:blank', launch=launch, armed=arm)
         w.log = list(p.get('log') or [])
         w.start()
-        p['started'] = True
+        p['started'], p['armed'] = True, arm
 
     def act(self, p, a):
         w = self.workers.get(p['k'])
         if a == 'b_pause' and w:
             w.pause()
+        elif a == 'b_go' and w:
+            w.go()
         else:
             self.start_worker(p)
 

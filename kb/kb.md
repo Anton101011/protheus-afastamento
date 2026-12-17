@@ -8,10 +8,10 @@ PT: lança os atestados PRONTO no Leave File do Protheus: pesquisa a matrícula 
 
 ## 三步用法 · 3 steps · 3 passos
 1. 选 Excel（只做 Status = PRONTO）。
-2. 选「录入」或「核对（只看不改）」和窗口数（1–6），点「开始」。工具会自己打开浏览器窗口；第一次在每个窗口里用 English 登录 Protheus 并打开 Leave File，之后自动开跑，不用 F12、不用粘贴。
+2. 选「录入」或「核对（只看不改）」和窗口数（1–6），点「打开浏览器」。工具会自己打开浏览器窗口，在每个窗口里用 English 登录 Protheus 并打开 Leave File（登录慢也没关系，不会自己开跑），卡片变成「已就绪」后点「开始」（或卡片上的「开始」）就开跑，不用 F12、不用粘贴。直接点「开始」也行：就绪后马上自动跑。
 3. 全部完成后点「生成汇总 Excel」：原文件不动，生成 <原名>_resultado.xlsx。
-EN: 1 choose Excel · 2 choose Enter/Check and windows, Start; log in to Protheus in English and open Leave File once per window · 3 Build summary Excel.
-PT: 1 escolha o Excel · 2 escolha Lançar/Conferir e o número de janelas, Iniciar; entre no Protheus em inglês e abra o Leave File uma vez por janela · 3 Gerar planilha resumo.
+EN: 1 choose Excel · 2 choose Enter/Check and windows, Open browser; log in to Protheus in English and open Leave File in each window; when cards say Ready, click Start (or just Start: it runs as soon as ready) · 3 Build summary Excel.
+PT: 1 escolha o Excel · 2 escolha Lançar/Conferir e o número de janelas, Abrir navegador; entre no Protheus em inglês e abra o Leave File em cada janela; com os cartões em Pronto, clique Iniciar (ou só Iniciar: roda assim que estiver pronto) · 3 Gerar planilha resumo.
 
 ## 为什么要英文界面 · English UI · Idioma inglês
 脚本按英文界面的列名和按钮工作（Registration、Name、Maintenance、Confirm）。登录 Protheus 时语言要选 English，否则卡片会一直显示「等登录 / 请打开 Leave File」。

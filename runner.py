@@ -5,18 +5,19 @@ from datetime import datetime
 
 import cdp
 
-# state: connecting 连接中 | login 等登录 | running 运行中 | paused 已暂停 | stalled 卡住 | stopped 中途停了 | disconnected 断线 | done 完成
+# state: connecting 连接中 | login 等登录 | ready 已就绪（等点开始） | running 运行中 | paused 已暂停 | stalled 卡住 | stopped 中途停了 | disconnected 断线 | done 完成
 
 
 class Worker(threading.Thread):
-    def __init__(self, k, script, cmd, exe, profile, port, url='about:blank', tick=3, stall=180, headless=False, launch=True):
-        """launch=False：只连回已经开着的浏览器（工具重开时），连不上就显示断线，不自己开新窗口。"""
+    def __init__(self, k, script, cmd, exe, profile, port, url='about:blank', tick=3, stall=180, headless=False, launch=True, armed=True):
+        """launch=False：只连回已经开着的浏览器（工具重开时），连不上就显示断线，不自己开新窗口。
+        armed=False：只打开、等登录，页面就绪也不开跑，等 go()。"""
         super().__init__(daemon=True)
         self.k, self.script, self.cmd, self.exe, self.profile, self.port, self.url = k, script, cmd, exe, profile, port, url
         self.tick, self.stall, self.headless = tick, stall, headless
         self.state, self.prog, self.log, self.tab, self.page_url, self.proc = 'connecting', None, [], None, None, None
         self._quit = self._paused = self._issued = self._injected = self._closed = False
-        self._open, self._last_change, self._sig = launch, time.time(), None
+        self._open, self._last_change, self._sig, self.armed = launch, time.time(), None, armed
 
     def ev(self, event, detail=''):
         self.log.append((datetime.now().strftime('%d/%m %H:%M:%S'), event, detail))
@@ -26,6 +27,10 @@ class Worker(threading.Thread):
         self._paused = True
         self._js('window.__a && window.__a.stop()')
         self.ev('pause')
+
+    def go(self):
+        self.armed, self._paused, self._issued = True, False, False
+        self.ev('go')
 
     def resume(self):
         self._paused = self._issued = False
@@ -115,6 +120,8 @@ class Worker(threading.Thread):
                 self.state = 'paused' if self._paused else 'running'
         elif self._paused:
             self.state = 'paused'
+        elif not self.armed:
+            self.state = 'ready'
         elif not self._issued:
             t.eval(self.cmd)
             self._issued, self.state, self._last_change = True, 'running', time.time()
