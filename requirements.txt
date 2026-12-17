@@ -1,0 +1,4 @@
+openpyxl
+ttkbootstrap>=2.2
+websocket-client>=1.8
+anthropic>=2.22
