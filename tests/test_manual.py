@@ -20,7 +20,7 @@ def test_manual_matches_ui_labels():
             assert TX[k][i] in html, (lang, k, TX[k][i])
         assert html.count('data:image/jpeg;base64,') == 4
         assert all(f'manual_{x}.html' in html for x in LI)
-        assert 'cloudtotvs' not in html
+        assert '://' not in html                      # 不带任何网址（内部系统地址不进手册）
 
 
 def test_built_manuals_are_current():
