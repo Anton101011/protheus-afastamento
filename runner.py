@@ -9,13 +9,14 @@ import cdp
 
 
 class Worker(threading.Thread):
-    def __init__(self, k, script, cmd, exe, profile, port, url='about:blank', tick=3, stall=180, headless=False):
+    def __init__(self, k, script, cmd, exe, profile, port, url='about:blank', tick=3, stall=180, headless=False, launch=True):
+        """launch=False：只连回已经开着的浏览器（工具重开时），连不上就显示断线，不自己开新窗口。"""
         super().__init__(daemon=True)
         self.k, self.script, self.cmd, self.exe, self.profile, self.port, self.url = k, script, cmd, exe, profile, port, url
         self.tick, self.stall, self.headless = tick, stall, headless
-        self.state, self.prog, self.log, self.tab, self.page_url = 'connecting', None, [], None, None
+        self.state, self.prog, self.log, self.tab, self.page_url, self.proc = 'connecting', None, [], None, None, None
         self._quit = self._paused = self._issued = self._injected = self._closed = False
-        self._open, self._last_change, self._sig = True, time.time(), None
+        self._open, self._last_change, self._sig = launch, time.time(), None
 
     def ev(self, event, detail=''):
         self.log.append((datetime.now().strftime('%d/%m %H:%M:%S'), event, detail))
@@ -44,9 +45,12 @@ class Worker(threading.Thread):
         self._quit = True
 
     def close_browser(self):
+        """只关自己开的浏览器（重连过也认得：进程记在 self.proc）。"""
         self._quit = True
         if self.tab:
             self.tab.close()
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
 
     def _js(self, js):
         return self._js_tab(lambda t: t.eval(js))
@@ -73,10 +77,14 @@ class Worker(threading.Thread):
     def step(self):
         if not self.tab:
             self.tab = cdp.Tab.attach(self.port)
-            if not self.tab:
+            if self.tab:
+                self.tab.proc = self.proc
+            else:
                 if not self._open:
+                    self.state = 'disconnected'
                     return
                 self.tab = cdp.Tab.launch(self.exe, self.port, self.profile, self.url, self.headless)
+                self.proc = self.tab.proc
                 self.ev('open')
             self._open = True
             self.tab.focus_emulation()

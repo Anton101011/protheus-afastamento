@@ -1,6 +1,6 @@
 # Protheus Leave File — auto-fill · 请假录入 · Lançamento de Afastamentos
 
-Fills sick-leave records (afastamentos / atestados) into **TOTVS Protheus → Personnel Management → Leave File** from an Excel list, one employee at a time, by running a script in the browser console of your own logged-in session. A desktop tool (Windows, 中文 / English / Português) builds the script and writes the results back to Excel.
+Fills sick-leave records (afastamentos / atestados) into **TOTVS Protheus → Personnel Management → Leave File** from an Excel list, one employee at a time, by running a script in the browser console of your own logged-in session. A desktop tool (Windows, 中文 / English / Português) opens the browser windows itself, injects the script, shows live progress, resumes after a disconnect, writes the results back to Excel and has a built-in AI assistant.
 
 把 Excel 里的请假记录自动录入 Protheus「Leave File」：桌面工具生成脚本 → 粘贴到浏览器控制台运行 → 结果写回 Excel。
 Lança os afastamentos de uma planilha no Protheus "Leave File": a ferramenta gera o script → cole no console do navegador → grava o resultado no Excel.
@@ -19,34 +19,35 @@ On an error the record is marked failed, the maintenance page is closed without 
 
 Excel sheet `Lançamentos` with columns `Lote, Matrícula, Colaborador, Código Ausência, Data Afastamento, Dias, Data Fim, CID, Status`; only `Status = PRONTO` rows are used.
 
-## Use · 使用 · Uso
+## Use · 使用 · Uso (v8 autopilot)
 
-1. `ProtheusAfastamento.exe` (or `python app.pyw`) → choose the Excel → pick **Enter / Check** and the number of windows (1–6) → **Build scripts** → one card per window with **Copy script**
-2. Protheus → Leave File main page → F12 → Console → paste → Enter → click an empty spot on the page (it needs focus)
-3. When a window finishes: console `copy(__a.json())` → tool: **Paste result** on that window's card (a result from another window is refused) → **Build summary Excel** (bottom bar, shows the counts) → `<name>_resultado.xlsx` (the original file is untouched):
+1. `ProtheusAfastamento.exe` (or `python app.pyw`) → choose the Excel → pick **Enter / Check (read-only)**, the number of windows (1–6) and the browser (Chrome / Edge) → **Start**.
+2. The tool opens one browser window per part, each with its own profile (`%APPDATA%\ProtheusAfastamento\profiles\wN`). The first time, log in to Protheus **in English** and open the Leave File main page in each window; the tool injects the script and starts by itself. No F12, no paste.
+3. Each window has a card: status, progress bar, current row, ✅ / ⚠ / ❌ counts, elapsed and remaining time, **Pause / Resume**, **Hide / Show** (minimize to the taskbar — it keeps running), ⋯ → event log.
+4. When everything is done: **Build summary Excel** (bottom bar) → `<name>_resultado.xlsx` (the original file is untouched):
    - `Revisão manual` (first sheet): records that need a person, with the reason and suggested action (中文 · Português)
    - `Resultado resumo`: counts per lote
    - `Lançamentos`: 4 result columns (+ 4 Portuguese columns when the tool is not in Portuguese), green = ok, red = look, yellow = mismatch
    - `Execução`: one row per processed record
 
-### Several browser windows · 多窗口 · Várias janelas
+### How the autopilot works · 自动驾驶 · Piloto automático
 
-Set **Browser windows in parallel** to 2–6. The list is split by person (one employee is never in two parts), each part gets its own script and its own localStorage key (`afast_results_w1`, `_w2`…), so windows never overwrite each other. Paste one part per Chrome window (each logged in, focus emulation on), then paste each window's `copy(__a.json())` on its card and build the summary once. The split and the pasted results are kept if the tool is closed. Check mode on a fresh window checks every record (`check({all: true})`).
+- Chrome / Edge are started with `--remote-debugging-port` (9300 + window) and a separate `--user-data-dir`; the tool talks to them over the DevTools protocol (`cdp.py`). Focus is emulated (`Emulation.setFocusEmulationEnabled`) and background throttling is off, so windows may be minimized or covered.
+- Every 3 s each window is polled (`__a.progress()`); results are saved in `session.json` together with an event log (open, inject, start, pause, stalled, disconnected, done…).
+- Page reload / Protheus timeout → after you log in again the script is re-injected and continues (done rows are skipped). Browser closed → card shows **Disconnected** → **Open** resumes with the same profile. No progress for 3 min → **Stalled** → **Show** the window.
+- Closing the tool does not stop the browsers; reopening it reconnects to them.
+- Only the browsers the tool started are ever closed by it.
+- Fallback when remote debugging is not allowed: ⋯ → **Copy script** → paste in F12 → Console (turn on *Emulate a focused page*), then `copy(__a.json())` → ⋯ → **Paste result**.
+
+### AI assistant · AI 助手 · Assistente de IA
+
+💬 opens a side panel. Questions are answered from the built-in knowledge base (`kb/kb.md`, chunked by heading, local BM25 search over zh / en / pt) plus, when the question names a row (`第 288 行`, `row 288`, `linha 288`) or a registration, that row's Excel data and result. Providers (⚙): Anthropic Claude (official SDK, default `claude-opus-5-5` with server-side refusal fallback), or any OpenAI-compatible API (OpenAI, DeepSeek, Qwen, Kimi, GLM, Gemini, custom base URL). The key is encrypted with Windows DPAPI and stays on the PC. Row questions send that row (registration, name, dates, result) to the chosen provider.
 
 ### Keep it running · 保持运行 · Manter rodando
 
-- **Log in to Protheus in English.** The script only knows the English UI (on another language it stops at once with ⛔). Paste the script **once**; press F5 before pasting again.
-- **Emulate a focused page** — lets you use other windows while the script runs. In DevTools (F12) press `Ctrl+Shift+P`, type `focus` (or `foco`), pick the option, keep DevTools open:
-
-  | Chrome UI | Option | Panel |
-  |---|---|---|
-  | English | Emulate a focused page | Rendering |
-  | Português | Emular uma página em foco | Renderização |
-  | 中文 | 模拟页面处于焦点（Emulate a focused page） | Rendering |
-
-- **Fix the window position.** Chrome pauses hidden pages, focus emulation or not. Click Chrome and press `Win + ←` to snap it to half of the screen (or give it a second monitor) and work in the other half. Do **not** minimize it, cover it completely or switch tabs.
-- **Screen and power.** The screen must not turn off or lock and the PC must not sleep (Settings → System → Power → "Never" while running).
-- Expect about 40–80 s per record (≈ 2.5–3.5 h for 200).
+- **Log in to Protheus in English** — the script only knows the English UI.
+- The PC must not sleep or lose the network while running (Settings → System → Power → "Never").
+- Expect about 40–80 s per record per window.
 
 Console commands: `__a.start({from: 4, limit: 10})`, `__a.check({from: 2, to: 13})`, `__a.stop()`, `__a.summary()`, `copy(__a.report())`, `copy(__a.json())`. Results are kept in the browser's localStorage, so re-running skips records already done.
 
@@ -63,9 +64,9 @@ CLI: `python build.py <xlsx> <out.js> [zh|en|pt]`
 ## Build & test
 
 ```
-pip install -r requirements.txt   # openpyxl, ttkbootstrap (+ pyinstaller to build the exe)
-python -m pytest tests -q      # fake data only
-node tests/test_js.mjs && node tests/test_overlap.mjs && node tests/test_ns.mjs
+pip install -r requirements.txt   # openpyxl, ttkbootstrap, websocket-client, anthropic (+ pyinstaller to build the exe)
+python -m pytest tests -q      # fake data only; test_cdp / test_runner start a headless Chrome/Edge on a local page
+for t in tests/*.mjs; do node $t; done
 python build_exe.py            # → dist/ProtheusAfastamento.exe ; check: ProtheusAfastamento.exe --selftest <xlsx> <dir>
 ```
 

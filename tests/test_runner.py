@@ -62,6 +62,8 @@ def test_reload_reinjects_and_resumes(worker):
     ev = [e for _, e, _ in worker.log]
     assert 'reinject' in ev and ev.count('start') == 2
     assert worker.tab.eval("localStorage.getItem('dups')") is None   # 没有哪一行做两次
+    worker.close_browser()
+    assert worker.proc.wait(10) is not None                            # 重连过也要能关掉自己开的浏览器
 
 
 def test_pause_resume(worker):
@@ -106,3 +108,13 @@ def test_real_template_injects(tmp_path):
     finally:
         w.stop()
         w.close_browser()
+
+
+def test_attach_only_does_not_launch(tmp_path):
+    w = runner.Worker(4, FAKE, 'window.__a.start({});', next(iter(BR.values())), tmp_path / 's', cdp.free_port(), PAGE, tick=0.2, launch=False)
+    w.start()
+    try:
+        wait(w, lambda: w.state == 'disconnected', 5)
+        assert w.tab is None and 'open' not in [e for _, e, _ in w.log]
+    finally:
+        w.stop()

@@ -1,158 +1,44 @@
-"""Protheus 请假录入工具 · Leave File Auto-Fill · Lançamento de Afastamentos — 桌面程序（中文 / English / Português）
-
-1. 选 Excel（「Lançamentos」页，Status = PRONTO）
-2. 选模式和窗口数 → 生成脚本 → 每个窗口复制一份粘贴到 Protheus 网页的 F12 控制台（自动开始）
-3. 控制台 copy(__a.json()) → 粘贴回来 → 写回 Excel 副本（原文件不动）
-"""
+"""Protheus 请假录入 v8 — 选 Excel → 分窗口 → 工具自己开浏览器录入/核对（后台、断点续跑）→ 汇总 Excel；右侧 AI 助手。"""
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
+import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, scrolledtext
+from tkinter import filedialog, messagebox
 
 import ttkbootstrap as tb
 
 import afast_core as core
+import ai
+import cdp
+import runner
+from texts import TX
 
 RES = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APPDIR = Path(os.environ.get('APPDATA', Path.home())) / 'ProtheusAfastamento'
-CFG = APPDIR / 'settings.json'
-F = ('Microsoft YaHei UI', 10)
-FB = ('Microsoft YaHei UI', 11, 'bold')
+APPDIR = Path(os.environ.get('PA_APPDIR') or Path(os.environ.get('APPDATA', Path.home())) / 'ProtheusAfastamento')
+CFG, SESSION = APPDIR / 'settings.json', APPDIR / 'session.json'
 LANGS = {'中文': 'zh', 'English': 'en', 'Português': 'pt'}
-
-# key → (中文, English, Português)
-TX = {
-    'title': ('Protheus 请假录入', 'Protheus Leave File', 'Afastamentos Protheus'),
-    'sub': ('Leave File 批量录入 · 核对 · 汇总', 'Leave File bulk entry · check · summary', 'Lançamento em lote · conferência · resumo'),
-    'lang': ('语言', 'Language', 'Idioma'),
-    'help_b': ('使用说明', 'How to use', 'Como usar'),
-    'help_t': ('使用说明', 'How to use', 'Como usar'),
-    's1': ('Excel 名单', 'Excel list', 'Planilha'),
-    's1d': ('「Lançamentos」页，只做 Status = PRONTO', 'Sheet "Lançamentos", only Status = PRONTO', 'Aba "Lançamentos", só Status = PRONTO'),
-    'pick': ('选择 Excel', 'Choose Excel', 'Escolher Excel'),
-    'change': ('更换', 'Change', 'Trocar'),
-    'nofile': ('还没选文件', 'No file yet', 'Nenhum arquivo'),
-    'loaded': ('{f}：{n} 条 PRONTO（Excel 第 {a}~{b} 行，{l} 批，{c} 条没有 CID）', '{f}: {n} PRONTO records (Excel rows {a}–{b}, {l} lotes, {c} without CID)',
-               '{f}: {n} registros PRONTO (linhas {a}–{b}, {l} lotes, {c} sem CID)'),
-    'stat_n': ('条记录', 'records', 'registros'), 'stat_l': ('批次', 'lotes', 'lotes'), 'stat_c': ('无 CID', 'no CID', 'sem CID'), 'stat_r': ('Excel 行号', 'Excel rows', 'linhas'),
-    's2': ('分配到浏览器窗口', 'Split across browser windows', 'Dividir entre janelas'),
-    's2d': ('按人分份，每个 Chrome 窗口粘贴一份，结果互不覆盖', 'Split by person, one script per Chrome window, results never clash',
-            'Divide por pessoa, um script por janela do Chrome, sem misturar resultados'),
-    'mode': ('做什么', 'Action', 'Ação'),
-    'm_start': ('录入', 'Enter', 'Lançar'), 'm_check': ('核对（只看不改）', 'Check (read-only)', 'Conferir (só leitura)'),
-    'win': ('窗口数', 'Windows', 'Janelas'),
-    'adv': ('范围', 'Range', 'Intervalo'),
-    'adv_all': ('全部 {n} 条', 'all {n}', 'todos os {n}'),
-    'adv_sel': ('已选 {n} 条', '{n} selected', '{n} selecionados'),
-    'from': ('从第', 'From row', 'Da linha'), 'to': ('到第', 'to', 'até'),
-    'lote': ('批次', 'Lote', 'Lote'), 'limit': ('每窗最多', 'Max per window', 'Máx. por janela'),
-    'rows': ('只做这些行', 'Only rows', 'Só as linhas'),
-    'gen': ('生成脚本', 'Build scripts', 'Gerar scripts'),
-    'tip': ('每个窗口：英文登录 Protheus → Leave File → F12 → Ctrl+Shift+P「Emulate a focused page」→ 粘贴回车。跑完在控制台输入 copy(__a.json())，回来点「粘贴结果」。',
-            'Each window: log in to Protheus in English → Leave File → F12 → Ctrl+Shift+P "Emulate a focused page" → paste, Enter. When done run copy(__a.json()) and click "Paste result" here.',
-            'Cada janela: Protheus em inglês → Leave File → F12 → Ctrl+Shift+P "Emular uma página em foco" → colar, Enter. No fim rode copy(__a.json()) e clique "Colar resultado" aqui.'),
-    'w_t': ('窗口 {k}', 'Window {k}', 'Janela {k}'),
-    'w_rows': ('第 {a}–{b} 行 · {n} 条', 'rows {a}–{b} · {n}', 'linhas {a}–{b} · {n}'),
-    'w_copy': ('复制脚本', 'Copy script', 'Copiar script'),
-    'w_paste': ('粘贴结果', 'Paste result', 'Colar resultado'),
-    'w_wait': ('等待结果', 'Waiting for result', 'Aguardando'),
-    'w_got': ('已收到 {m}/{n} 条', 'received {m}/{n}', 'recebidos {m}/{n}'),
-    'w_copied': ('窗口 {k} 的脚本已复制，去 Chrome 粘贴', 'Window {k} script copied: paste it in Chrome', 'Script da janela {k} copiado: cole no Chrome'),
-    'w_cmd': ('复制 copy(__a.json())', 'Copy copy(__a.json())', 'Copiar copy(__a.json())'),
-    'w_none': ('选好做什么和窗口数，点「生成脚本」：每个窗口会出现一张卡片', 'Pick the action and the number of windows, then "Build scripts": one card per window appears', 'Escolha a ação e o número de janelas e clique "Gerar scripts": aparece um cartão por janela'),
-    'w_wrong': ('这段结果里没有窗口 {k} 的行（可能是别的窗口的，或者剪贴板被覆盖了）', 'This result has no rows of window {k} (another window? clipboard overwritten?)',
-                'Este resultado não tem linhas da janela {k} (outra janela? área de transferência sobrescrita?)'),
-    's3': ('汇总', 'Summary', 'Resumo'),
-    's3d': ('合并所有窗口的结果，写成一份 Excel（中葡双语 + 人工审查页）', 'Merge all windows into one Excel (with Portuguese + manual review sheet)',
-            'Junta todas as janelas numa planilha (com português + aba de revisão manual)'),
-    'write': ('生成汇总 Excel', 'Build summary Excel', 'Gerar planilha resumo'),
-    'open': ('打开', 'Open', 'Abrir'),
-    'k_ok': ('成功', 'done', 'lançados'), 'k_exists': ('已存在', 'already there', 'já existiam'), 'k_overlap': ('日期重叠', 'overlap', 'sobrepostos'),
-    'k_fail': ('失败', 'failed', 'falhas'), 'k_review': ('需人工看', 'need a look', 'revisar'),
-    'written': ('已生成（原文件没动）：{p}', 'Written (original untouched): {p}', 'Gerado (original intacto): {p}'),
-    'no_xlsx': ('请先选择 Excel', 'Choose the Excel file first', 'Escolha a planilha primeiro'),
-    'no_res': ('还没有任何窗口的结果', 'No window results yet', 'Nenhum resultado ainda'),
-    'bad_num': ('行号 / 批次 / 条数要填数字', 'Rows / lote / max must be numbers', 'Linhas / lote / máx. devem ser números'),
-    'bad_json': ('剪贴板里不是 copy(__a.json()) 的结果：', 'The clipboard is not copy(__a.json()) output: ', 'A área de transferência não é o resultado de copy(__a.json()): '),
-    'none_sel': ('这个范围里没有记录（本文件的行号是 {a}~{b}）', 'No records in this range (this file uses rows {a}–{b})', 'Nenhum registro neste intervalo (este arquivo usa as linhas {a}–{b})'),
-    'regen': ('重新生成会清掉已粘贴的结果，继续吗？', 'Building again clears the pasted results. Continue?', 'Gerar de novo apaga os resultados colados. Continuar?'),
-    'ready': ('就绪', 'Ready', 'Pronto'),
-    'got_w': ('已收到 {m}/{n} 个窗口的结果', 'results from {m}/{n} windows', 'resultados de {m}/{n} janelas'),
-    'help': ("""每条记录脚本会做：搜工号 → 选绿色行（紫色是转岗旧记录，不选）→ Maintenance → 翻完所有记录，已有同代码同开始日就跳过（防重复）
-→ 新增一行 → Absence Code → Leave Dt.（关账提示点 Yes）→ Days No.（核对结束日 = Excel Data Fim）→ CID（为空跳过；F3 → 搜索 → 第一行 → OK）→ Confirm → Success 点 Close。
-
-使用：
-1. 浏览器打开 Protheus → Leave File 主页面；搜索框左边 ||| 选 Registration。
-2. 本工具选 Excel → 生成脚本 → 窗口卡片上「复制脚本」→ F12 → Console → 粘贴回车 → 用鼠标点一下网页空白处（网页需要焦点，切到别的窗口会暂停）。
-   · Protheus 登录时语言选 English（脚本只认英文界面）；脚本只粘贴一次（重贴前先按 F5）。
-   · 切到别的窗口也继续跑：F12 里按 Ctrl+Shift+P，输入 focus，选「模拟页面处于焦点 / Emulate a focused page」（葡语 Chrome：Emular uma página em foco）。开发者工具不要关。
-   · 固定窗口：点 Chrome 后按 Win+← 固定在左半屏（或放第二个显示器）。不要最小化、不要被完全挡住、不要切标签页；屏幕不能熄灭/锁屏，电脑不能睡眠。
-3. 建议先测 1~10 条，没问题再全部。中途停止：__a.stop()（做完当前这条才停）。再次运行会跳过已成功/已存在的。
-4. 出错时：这条记为失败，不保存关掉维护页，继续下一条；弹窗也会自己关（Close/OK；「有未保存的修改」点 Exit page，绝不点 Save）。只有试 4 次都回不到主页面才整体停下（⛔）——看页面处理，不保存点 Close，再运行。
-5. 检查：选「检查」模式，只打开维护页核对，不改任何数据。
-6. 窗口数：选 2~6 会按人分成几份（同一个人只在一份里），每个 Chrome 窗口粘贴一份，结果分开存、互不覆盖。
-7. 汇总：每个窗口跑完在控制台输入 copy(__a.json()) → 回本工具点那个窗口卡片上的「粘贴结果」→ 全部收到后点「生成汇总 Excel」→ 生成 <原名>_resultado.xlsx：「Revisão manual」人工审查页（原因 + 建议，中葡）、「Resultado resumo」按批次汇总、Lançamentos 末尾结果列（另加葡语列），绿=好 红=要看 黄=不一致。
-
-控制台命令：__a.start({from:4, limit:10})  __a.check({from:2, to:13})  __a.stop()  __a.summary()  copy(__a.report())  copy(__a.json())
-结果存在浏览器 localStorage，换电脑/换浏览器不共享。""",
-             """For each record the script: searches the registration → picks the GREEN row (purple = old transfer record, never) → Maintenance → reads all records and skips if the same code + start date already exists
-→ adds a row → Absence Code → Leave Dt. (closed-period warning → Yes) → Days No. (checks End Leav.Dt. = Excel Data Fim) → CID (empty → skip; F3 → search → first row → OK) → Confirm → Success → Close.
-
-How to use:
-1. Open Protheus → Leave File main page; set the search box (||| at its left) to Registration.
-2. Here: choose the Excel → Build scripts → "Copy script" on a window card → F12 → Console → paste, Enter → click an empty spot of the page (it needs focus; switching windows pauses it).
-   · Log in to Protheus with language English (the script only knows the English UI); paste the script once (press F5 before pasting again).
-   · To keep running while you use other windows: in F12 press Ctrl+Shift+P, type focus, choose "Emulate a focused page" (Portuguese Chrome: Emular uma página em foco). Keep DevTools open.
-   · Fix the window: click Chrome and press Win+← to snap it to the left half (or use a second monitor). Do not minimize it, cover it completely or switch tabs; the screen must not turn off/lock and the PC must not sleep.
-3. Test 1–10 records first, then all. Stop: __a.stop() (after the current record). Running again skips done / already-there records.
-4. On an error the record is marked failed, the maintenance page is closed without saving and the run goes on; popups are closed too (Close/OK; "changes not saved" → Exit page, never Save). It only stops (⛔) if it cannot get back to the main page after 4 tries — handle it, Close without saving, run again.
-5. Check mode only opens the maintenance page and compares; nothing is changed.
-6. Windows: 2–6 splits the list by person (one employee is never in two parts); paste one script per Chrome window; results are kept apart.
-7. Summary: when a window finishes run copy(__a.json()) → here click "Paste result" on that window's card → when all are in, "Build summary Excel" → <name>_resultado.xlsx with a "Revisão manual" review sheet (reason + advice), "Resultado resumo" per lote and result columns in Lançamentos (green = ok, red = look, yellow = mismatch).
-
-Console: __a.start({from:4, limit:10})  __a.check({from:2, to:13})  __a.stop()  __a.summary()  copy(__a.report())  copy(__a.json())
-Results live in the browser's localStorage (not shared between browsers/computers).""",
-             """Para cada registro o script: pesquisa a matrícula → escolhe a linha VERDE (roxo = registro antigo de transferência, nunca) → Maintenance → lê todos os registros e pula se o mesmo código + data de início já existe
-→ inclui uma linha → Absence Code → Leave Dt. (aviso de período fechado → Sim) → Days No. (confere End Leav.Dt. = Data Fim do Excel) → CID (vazio → pula; F3 → pesquisa → primeira linha → OK) → Confirm → Sucesso → Close.
-
-Como usar:
-1. Abra o Protheus → tela principal Leave File; na pesquisa (||| à esquerda) escolha Registration/Matrícula.
-2. Aqui: escolha o Excel → Gerar scripts → "Copiar script" no cartão da janela → F12 → Console → colar, Enter → clique numa área vazia da página (precisa de foco; trocar de janela pausa).
-   · Entre no Protheus com o idioma English (o script só conhece a tela em inglês); cole o script uma vez só (aperte F5 antes de colar de novo).
-   · Para continuar rodando enquanto usa outras janelas: no F12 aperte Ctrl+Shift+P, digite foco e escolha "Emular uma página em foco" (Chrome em inglês: Emulate a focused page). Não feche o DevTools.
-   · Fixe a janela: clique no Chrome e aperte Win+← para prendê-lo na metade esquerda (ou use um segundo monitor). Não minimize, não cubra a janela inteira, não troque de aba; a tela não pode apagar/bloquear e o PC não pode suspender.
-3. Teste 1–10 registros antes de rodar tudo. Parar: __a.stop() (após o registro atual). Rodar de novo pula os já feitos.
-4. Em caso de erro o registro fica como falha, a manutenção é fechada sem salvar e o script segue; as janelas também são fechadas (Close/OK; "alterações não salvas" → Exit page, nunca Save). Só para tudo (⛔) se não conseguir voltar à tela principal em 4 tentativas — resolva, Close sem salvar, rode de novo.
-5. Conferir: só abre a manutenção e compara, não altera nada.
-6. Janelas: 2–6 divide a lista por pessoa (um funcionário nunca fica em duas partes); cole um script por janela do Chrome; os resultados ficam separados.
-7. Resumo: quando a janela terminar rode copy(__a.json()) → aqui clique "Colar resultado" no cartão dessa janela → com todas recebidas, "Gerar planilha resumo" → <nome>_resultado.xlsx com a aba "Revisão manual" (motivo + ação sugerida), "Resultado resumo" por lote e as colunas de resultado em Lançamentos (verde = ok, vermelho = verificar, amarelo = divergente).
-
-Console: __a.start({from:4, limit:10})  __a.check({from:2, to:13})  __a.stop()  __a.summary()  copy(__a.report())  copy(__a.json())
-Os resultados ficam no localStorage do navegador (não são compartilhados entre navegadores/computadores)."""),
-}
+BG, CARD, LINE, INK, MUTED, ACCENT, OK, WARN, BAD, SOFT = '#F5F7FB', '#FFFFFF', '#E6E9F0', '#0F172A', '#64748B', '#2563EB', '#16A34A', '#D97706', '#DC2626', '#EEF2FF'
+UI = 'Microsoft YaHei UI'
+F_T, F_H, F_B, F_S, F_N = (UI, 15, 'bold'), (UI, 11, 'bold'), (UI, 10), (UI, 9), ('Segoe UI Semibold', 17)
+PILL = {'idle': MUTED, 'connecting': ACCENT, 'login': WARN, 'running': ACCENT, 'paused': MUTED, 'stalled': BAD, 'stopped': WARN, 'disconnected': BAD, 'done': OK, 'manual': OK}
+GOOD, MID = {'ok', 'exists'}, {'overlap', 'diff'}
 
 
-def default_lang():
-    """第一次打开：系统是中文 → 中文，葡语 → 葡语，其他 → 英语"""
-    import locale
-    loc = (locale.getlocale()[0] or '').lower()
-    return 'zh' if loc.startswith(('zh', 'chinese')) else 'pt' if loc.startswith(('pt', 'portuguese')) else 'en'
-
-
-def load_cfg():
-    base = {'lang': default_lang(), 'xlsx': ''}
+def load_json(p, base):
     try:
-        return {**base, **json.loads(CFG.read_text(encoding='utf-8'))}
+        return {**base, **json.loads(p.read_text(encoding='utf-8'))}
     except Exception:
         return base
 
 
-def save_cfg(cfg):
+def save_json(p, obj):
     APPDIR.mkdir(parents=True, exist_ok=True)
-    CFG.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding='utf-8')
+    p.write_text(json.dumps(obj, ensure_ascii=False), encoding='utf-8')
 
 
 def to_clip(text, path):
@@ -161,62 +47,52 @@ def to_clip(text, path):
                    check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
-def ints(s):
-    return [int(x) for x in s.replace(',', ' ').split()]
-
-
-# ---------- 界面：浅灰底 + 白卡片 + 一个主色（参照 Linear / Vercel 这类工具：少字、一眼看懂下一步） ----------
-BG, CARD, LINE, INK, MUTED, ACCENT, OK_C, WARN_C, BAD_C = '#F4F6FA', '#FFFFFF', '#E4E7EC', '#101828', '#667085', '#2563EB', '#16A34A', '#D97706', '#DC2626'
-UI = 'Microsoft YaHei UI'
-F_T, F_H, F_B, F_S, F_N = (UI, 15, 'bold'), (UI, 12, 'bold'), (UI, 10), (UI, 9), ('Segoe UI Semibold', 18)
-SESSION = APPDIR / 'session.json'
+def mmss(s):
+    s = int(s)
+    return f'{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}' if s >= 3600 else f'{s // 60}:{s % 60:02d}'
 
 
 class App:
     def __init__(self, root):
-        self.root = root
-        self.cfg = load_cfg()
-        self.data = None
-        self.parts = []           # [{'k', 'rows':[r…], 'a', 'b', 'n', 'ns', 'path', 'res'(粘贴的结果文本或 None)}]
-        self.last = None          # 最近一次汇总：(路径, 统计)
-        self.adv_open = False
-        root.geometry('1240x860')
-        root.minsize(1080, 700)
+        import locale
+        loc = (locale.getlocale()[0] or '').lower()
+        self.root, self.cfg = root, load_json(CFG, {'lang': 'zh' if loc.startswith(('zh', 'chinese')) else 'pt' if loc.startswith(('pt', 'portuguese')) else 'en',
+                                                     'xlsx': '', 'browser': '', 'ai': {'provider': 'Anthropic (Claude)'}})
+        self.browsers = cdp.find_browsers()
+        self.data, self.parts, self.workers, self.last, self.rt = None, [], {}, None, {}
+        self.adv_open = self.ai_open = False
+        self.hidden, self.cards = set(), {}
+        self.chat, self.q, self.idx = [], queue.Queue(), None
+        self.vars = {k: tk.StringVar(value=d) for k, d in (('mode', 'start'), ('win', '1'), ('from', ''), ('to', ''), ('lote', ''), ('limit', ''), ('rows', ''),
+                                                           ('browser', self.cfg['browser'] if self.cfg['browser'] in self.browsers else next(iter(self.browsers), '')))}
+        root.geometry('1320x860')
+        root.minsize(1120, 720)
         root.configure(bg=BG)
-        self.vars = {k: tk.StringVar(value=d) for k, d in (('mode', 'start'), ('win', '1'), ('from', ''), ('to', ''), ('lote', ''), ('limit', ''), ('rows', ''))}
         if self.cfg['xlsx'] and Path(self.cfg['xlsx']).exists():
             self.load(self.cfg['xlsx'], quiet=True)
-            self.restore()
+            s = load_json(SESSION, {})
+            if s.get('xlsx') == self.cfg['xlsx']:
+                self.parts, self.last = s.get('parts', []), s.get('last')
+                for p in self.parts:
+                    if p.get('started'):
+                        self.start_worker(p, launch=False)     # 工具重开：连回还开着的浏览器
         self.build()
+        self.tick()
 
     def t(self, k):
         return TX[k][core.LI[self.cfg['lang']]]
 
-    # ---------- 小部件 ----------
-    def card(self, parent, n, title, desc):
-        c = tk.Frame(parent, bg=CARD, highlightbackground=LINE, highlightthickness=1)
-        c.pack(fill='x', pady=(0, 14))
-        hd = tk.Frame(c, bg=CARD)
-        hd.pack(fill='x', padx=20, pady=(14, 0))
-        tk.Label(hd, text=str(n), font=('Segoe UI Semibold', 10), bg=ACCENT, fg='white', width=2).pack(side='left')
-        tk.Label(hd, text=title, font=F_H, bg=CARD, fg=INK).pack(side='left', padx=(10, 8))
-        tk.Label(hd, text=desc, font=F_S, bg=CARD, fg=MUTED).pack(side='left')
-        body = tk.Frame(c, bg=CARD)
-        body.pack(fill='x', padx=20, pady=(10, 14))
-        return hd, body
+    def lab(self, parent, text, font=F_S, fg=MUTED, bg=CARD, **kw):
+        return tk.Label(parent, text=text, font=font, fg=fg, bg=bg, **kw)
+
+    def card(self, parent, **kw):
+        return tk.Frame(parent, bg=CARD, highlightbackground=LINE, highlightthickness=1, **kw)
 
     def seg(self, parent, var, items, cmd=None):
-        """分段按钮（像 iOS 的 segmented control）：点一下就选中，不用下拉/滚动。"""
         f = tk.Frame(parent, bg=CARD)
         for val, label in items:
             tb.Radiobutton(f, text=label, value=val, variable=var, bootstyle='primary-outline-toolbutton', command=cmd).pack(side='left')
         return f
-
-    def tile(self, parent, val, label, color=ACCENT):
-        b = tk.Frame(parent, bg=BG, padx=14, pady=6)
-        b.pack(side='left', padx=(0, 10))
-        tk.Label(b, text=str(val), font=F_N, bg=BG, fg=color).pack(anchor='w')
-        tk.Label(b, text=label, font=F_S, bg=BG, fg=MUTED).pack(anchor='w')
 
     # ---------- 布局 ----------
     def build(self):
@@ -227,149 +103,221 @@ class App:
         top.pack(fill='x')
         try:
             self._logo = tk.PhotoImage(file=str(RES / 'icon.png')).subsample(7, 7)
-            tk.Label(top, image=self._logo, bg=CARD).pack(side='left', padx=(22, 10), pady=12)
+            tk.Label(top, image=self._logo, bg=CARD).pack(side='left', padx=(22, 10), pady=10)
         except tk.TclError:
             pass
         tt = tk.Frame(top, bg=CARD)
         tt.pack(side='left')
-        tk.Label(tt, text=self.t('title'), font=F_T, bg=CARD, fg=INK).pack(anchor='w')
-        tk.Label(tt, text=self.t('sub'), font=F_S, bg=CARD, fg=MUTED).pack(anchor='w')
+        self.lab(tt, self.t('title'), F_T, INK).pack(anchor='w')
+        self.lab(tt, self.t('sub')).pack(anchor='w')
         rt = tk.Frame(top, bg=CARD)
         rt.pack(side='right', padx=22)
-        tb.Button(rt, text='?  ' + self.t('help_b'), bootstyle='secondary-outline', command=self.show_help).pack(side='right')
-        lang = tb.Combobox(rt, values=list(LANGS), state='readonly', width=10)
-        lang.set(next(k for k, v in LANGS.items() if v == self.cfg['lang']))
-        lang.bind('<<ComboboxSelected>>', lambda e: self.set_lang(LANGS[lang.get()]))
-        lang.pack(side='right', padx=10)
+        tb.Button(rt, text='💬  ' + self.t('ai_t'), bootstyle='primary' if self.ai_open else 'primary-outline', command=self.toggle_ai).pack(side='right')
+        tb.Button(rt, text='⚙', bootstyle='secondary-outline', width=3, command=self.settings).pack(side='right', padx=8)
+        lang = tk.StringVar(value=self.cfg['lang'])
+        self.seg(rt, lang, [(v, k[:2] if v != 'zh' else '中') for k, v in LANGS.items()], lambda: self.set_lang(lang.get())).pack(side='right', padx=8)
 
-        self.status = tk.Label(self.root, text=self.t('ready'), anchor='w', font=F_S, bg=BG, fg=MUTED, padx=24, pady=6)
+        self.status = self.lab(self.root, self.t('ready'), bg=BG, anchor='w', padx=24, pady=5)
         self.status.pack(side='bottom', fill='x')
-        self.footer(tk.Frame(self.root, bg=CARD, highlightbackground=LINE, highlightthickness=1))
-        body = tk.Frame(self.root, bg=BG)
-        body.pack(fill='both', expand=True, padx=24, pady=(18, 0))
+        self.build_footer()
+        mid = tk.Frame(self.root, bg=BG)
+        mid.pack(fill='both', expand=True)
+        if self.ai_open:
+            self.build_ai(mid)
+        body = tk.Frame(mid, bg=BG)
+        body.pack(side='left', fill='both', expand=True, padx=24, pady=(14, 0))
+        self.lab(body, self.t('steps'), F_S, ACCENT, SOFT, anchor='w', padx=14, pady=7).pack(fill='x', pady=(0, 12))
 
-        # 1 Excel
-        hd, b1 = self.card(body, 1, self.t('s1'), self.t('s1d'))
-        row = tk.Frame(b1, bg=CARD)
-        row.pack(fill='x')
-        left = tk.Frame(row, bg=CARD)
-        left.pack(side='left', fill='y')
-        tb.Button(left, text=self.t('change') if self.data else self.t('pick'), bootstyle='primary' if not self.data else 'secondary-outline',
-                  command=self.pick).pack(anchor='w')
-        tk.Label(left, text=Path(self.cfg['xlsx']).name if self.data else self.t('nofile'), font=F_B, bg=CARD,
-                 fg=INK if self.data else MUTED, wraplength=380, justify='left').pack(anchor='w', pady=(8, 0))
+        c = self.card(body, padx=20, pady=14)      # Excel + 运行设置，一张卡
+        c.pack(fill='x', pady=(0, 12))
+        r1 = tk.Frame(c, bg=CARD)
+        r1.pack(fill='x')
+        tb.Button(r1, text=self.t('change') if self.data else self.t('pick'), bootstyle='secondary-outline' if self.data else 'primary', command=self.pick).pack(side='left')
+        self.lab(r1, Path(self.cfg['xlsx']).name if self.data else self.t('nofile'), F_H if self.data else F_B, INK if self.data else MUTED).pack(side='left', padx=12)
+        tb.Button(r1, text=self.t('start'), bootstyle='primary', width=10, command=self.start_all).pack(side='right')
         if self.data:
             d = self.data
-            tiles = tk.Frame(row, bg=CARD)
-            tiles.pack(side='right')
-            for val, k in ((len(d), 'stat_n'), (len({x['lote'] for x in d}), 'stat_l'), (sum(1 for x in d if not x['cid']), 'stat_c'), (f"{d[0]['r']}–{d[-1]['r']}", 'stat_r')):
-                self.tile(tiles, val, self.t(k))
-
-        # 2 分配
-        hd, b2 = self.card(body, 2, self.t('s2'), self.t('s2d'))
-        ctl = tk.Frame(b2, bg=CARD)
-        ctl.pack(fill='x')
-        tk.Label(ctl, text=self.t('mode'), font=F_S, bg=CARD, fg=MUTED).pack(side='left', padx=(0, 8))
-        self.seg(ctl, self.vars['mode'], [('start', self.t('m_start')), ('check', self.t('m_check'))]).pack(side='left')
-        tk.Label(ctl, text=self.t('win'), font=F_S, bg=CARD, fg=MUTED).pack(side='left', padx=(28, 8))
-        self.seg(ctl, self.vars['win'], [(str(i), f' {i} ') for i in range(1, 7)]).pack(side='left')
-        sel = self.selection(quiet=True)
-        rng = self.t('adv_sel').format(n=len(sel)) if sel is not None and self.data and len(sel) != len(self.data) else self.t('adv_all').format(n=len(self.data or []))
-        tb.Button(ctl, text=f"{self.t('adv')}: {rng}  {'▴' if self.adv_open else '▾'}", bootstyle='link', command=self.toggle_adv).pack(side='left', padx=(24, 0))
-        tb.Button(ctl, text=self.t('gen'), bootstyle='primary', command=self.gen).pack(side='right')
+            self.lab(r1, f"{len(d)} {self.t('stat_n')} · {len({x['lote'] for x in d})} {self.t('stat_l')} · {sum(1 for x in d if not x['cid'])} {self.t('stat_c')} · "
+                         f"{self.t('stat_r')} {d[0]['r']}–{d[-1]['r']}").pack(side='left', padx=(4, 12))
+            sel = self.selection(quiet=True)
+            rng = self.t('adv_sel').format(n=len(sel)) if sel is not None and len(sel) != len(d) else self.t('adv_all').format(n=len(d))
+            tb.Button(r1, text=f"{self.t('adv')}: {rng} {'▴' if self.adv_open else '▾'}", bootstyle='link', command=self.toggle_adv).pack(side='left')
+        tk.Frame(c, bg=LINE, height=1).pack(fill='x', pady=12)
+        r2 = tk.Frame(c, bg=CARD)
+        r2.pack(fill='x')
+        for key, var, items in (('mode', 'mode', [('start', self.t('m_start')), ('check', self.t('m_check'))]), ('win', 'win', [(str(i), f' {i} ') for i in range(1, 7)]),
+                                ('browser', 'browser', [(k, k.capitalize()) for k in self.browsers])):
+            self.lab(r2, self.t(key)).pack(side='left', padx=(0, 8))
+            self.seg(r2, self.vars[var], items).pack(side='left', padx=(0, 20))
         if self.adv_open:
-            adv = tk.Frame(b2, bg=BG, padx=12, pady=10)
+            adv = tk.Frame(c, bg=BG, padx=12, pady=9)
             adv.pack(fill='x', pady=(12, 0))
             for k, w in (('from', 7), ('to', 7), ('lote', 6), ('limit', 6), ('rows', 26)):
-                tk.Label(adv, text=self.t(k), font=F_S, bg=BG, fg=MUTED).pack(side='left', padx=(0, 4))
+                self.lab(adv, self.t(k), bg=BG).pack(side='left', padx=(0, 4))
                 e = tb.Entry(adv, textvariable=self.vars[k], width=w)
                 e.pack(side='left', padx=(0, 14))
                 e.bind('<FocusOut>', lambda ev: self.build())
-        if self.parts:
-            tr = tk.Frame(b2, bg=CARD)
-            tr.pack(fill='x', pady=(12, 6))
-            tk.Label(tr, text=self.t('tip'), font=F_S, bg=CARD, fg=MUTED, wraplength=900, justify='left').pack(side='left')
-            tb.Button(tr, text=self.t('w_cmd'), bootstyle='link', command=lambda: self.clip_small('copy(__a.json())')).pack(side='right')
-            grid = tk.Frame(b2, bg=CARD)
-            grid.pack(fill='x')
-            cols = 3 if len(self.parts) > 1 else 1
-            for i, p in enumerate(self.parts):
-                self.win_card(grid, p).grid(row=i // cols, column=i % cols, padx=(0, 12), pady=(0, 10), sticky='nsew')
-            for c in range(cols):
-                grid.columnconfigure(c, weight=1, uniform='w')
-        else:
-            tk.Label(b2, text=self.t('w_none'), font=F_S, bg=CARD, fg=MUTED).pack(anchor='w', pady=(14, 0))
 
-
-    def footer(self, bar):
-        """第 3 步固定在窗口底部：收到几个窗口的结果 + 生成汇总 + 统计数字。"""
-        bar.pack(side='bottom', fill='x')
-        inner = tk.Frame(bar, bg=CARD)
-        inner.pack(fill='x', padx=24, pady=12)
-        tk.Label(inner, text='3', font=('Segoe UI Semibold', 10), bg=ACCENT, fg='white', width=2).pack(side='left')
-        tk.Label(inner, text=self.t('s3'), font=F_H, bg=CARD, fg=INK).pack(side='left', padx=(10, 8))
-        got = sum(1 for p in self.parts if p['res'])
-        tk.Label(inner, text=self.t('got_w').format(m=got, n=len(self.parts)) if self.parts else self.t('s3d'), font=F_S, bg=CARD,
-                 fg=OK_C if self.parts and got == len(self.parts) else MUTED).pack(side='left')
-        tb.Button(inner, text=self.t('write'), bootstyle='success', command=self.write).pack(side='right')
-        if self.last:
-            tb.Button(inner, text=self.t('open'), bootstyle='secondary-outline', command=self.open_out).pack(side='right', padx=10)
-            st = self.last[1]
-            for k, color in (('review', BAD_C if st['review'] else MUTED), ('fail', BAD_C), ('overlap', WARN_C), ('exists', ACCENT), ('ok', OK_C)):
-                b = tk.Frame(inner, bg=CARD)
-                b.pack(side='right', padx=12)
-                tk.Label(b, text=str(st[k]), font=('Segoe UI Semibold', 15), bg=CARD, fg=color).pack(side='left')
-                tk.Label(b, text=' ' + self.t('k_' + k), font=F_S, bg=CARD, fg=MUTED).pack(side='left', pady=(5, 0))
+        grid = tk.Frame(body, bg=BG)
+        grid.pack(fill='both', expand=True)
+        if not self.parts:
+            self.lab(grid, self.t('w_none'), F_B, MUTED, BG).pack(pady=60)
+        self.cards = {}
+        cols = 3 if len(self.parts) > 2 else max(1, len(self.parts))
+        for i, p in enumerate(self.parts):
+            self.win_card(grid, p).grid(row=i // cols, column=i % cols, padx=(0, 12), pady=(0, 12), sticky='nsew')
+        for i in range(cols):
+            grid.columnconfigure(i, weight=1, uniform='w')
+        self.refresh()
 
     def win_card(self, parent, p):
-        got = p['res'] is not None
-        c = tk.Frame(parent, bg=CARD, highlightbackground=OK_C if got else LINE, highlightthickness=2 if got else 1, padx=14, pady=9)
+        c = self.card(parent, padx=16, pady=12)
+        w = {'frame': c}
         hd = tk.Frame(c, bg=CARD)
         hd.pack(fill='x')
-        tk.Label(hd, text=self.t('w_t').format(k=p['k']), font=(UI, 11, 'bold'), bg=CARD, fg=INK).pack(side='left')
-        tk.Label(hd, text='●', font=F_S, bg=CARD, fg=OK_C if got else '#CBD5E1').pack(side='right')
-        st = self.t('w_got').format(m=p['got'], n=p['n']) if got else self.t('w_wait')
-        tk.Label(hd, text=st, font=F_S, bg=CARD, fg=OK_C if got else MUTED).pack(side='right', padx=4)
-        tk.Label(c, text=self.t('w_rows').format(a=p['a'], b=p['b'], n=p['n']), font=F_S, bg=CARD, fg=MUTED).pack(anchor='w', pady=(1, 7))
+        self.lab(hd, self.t('w_t').format(k=p['k']), F_H, INK).pack(side='left')
+        w['pill'] = self.lab(hd, '', F_S, padx=8, pady=1)
+        w['pill'].pack(side='left', padx=10)
+        mb = tb.Menubutton(hd, text='⋯', bootstyle='secondary-outline')
+        m = tk.Menu(mb, tearoff=0, font=F_B)
+        for k, fn in (('m_copy', self.copy_part), ('m_paste', self.paste_part), ('m_log', self.show_log)):
+            m.add_command(label=self.t(k), command=lambda fn=fn: fn(p))
+        mb['menu'] = m
+        mb.pack(side='right')
+        w['bar'] = tb.Progressbar(c, bootstyle='success', maximum=p['n'])
+        w['bar'].pack(fill='x', pady=(10, 6))
+        w['l1'] = self.lab(c, '', F_B, INK, anchor='w')
+        w['l1'].pack(fill='x')
+        for k in ('l2', 'l3'):
+            w[k] = self.lab(c, '', anchor='w')
+            w[k].pack(fill='x')
         bt = tk.Frame(c, bg=CARD)
-        bt.pack(fill='x')
-        tb.Button(bt, text=self.t('w_copy'), bootstyle='primary', command=lambda: self.copy_part(p)).pack(side='left')
-        tb.Button(bt, text=self.t('w_paste'), bootstyle='success-outline' if not got else 'success', command=lambda: self.paste_part(p)).pack(side='left', padx=8)
+        bt.pack(fill='x', pady=(8, 0))
+        w['main'] = tb.Button(bt, bootstyle='primary', width=8)
+        w['main'].pack(side='left')
+        w['vis'] = tb.Button(bt, bootstyle='secondary-outline', width=8)
+        w['vis'].pack(side='left', padx=8)
+        self.cards[p['k']] = w
         return c
 
-    def show_help(self):
-        w = tb.Toplevel(self.root)
-        w.title(self.t('help_t'))
-        try:
-            w.iconbitmap(str(RES / 'icon.ico'))
-        except tk.TclError:
-            pass
-        w.geometry('760x640')
-        w.configure(bg=CARD)
-        tx = scrolledtext.ScrolledText(w, wrap='char' if self.cfg['lang'] == 'zh' else 'word', font=(UI, 10), relief='flat', bg=CARD, fg=INK,
-                                       padx=22, pady=18, spacing1=2, spacing3=4)
-        tx.insert('1.0', self.t('help'))
-        tx.configure(state='disabled')
-        tx.pack(fill='both', expand=True)
+    def build_footer(self):
+        bar = tk.Frame(self.root, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        bar.pack(side='bottom', fill='x')
+        f = tk.Frame(bar, bg=CARD)
+        f.pack(fill='x', padx=24, pady=11)
+        self.lab(f, self.t('total'), F_H, INK).pack(side='left')
+        self.f_bar = tb.Progressbar(f, bootstyle='success-striped', length=260)
+        self.f_bar.pack(side='left', padx=12)
+        self.f_txt = self.lab(f, '', F_B, INK)
+        self.f_txt.pack(side='left')
+        tb.Button(f, text=self.t('write'), bootstyle='success', command=self.write).pack(side='right')
+        if any(w.state in ('running', 'login', 'connecting', 'stalled') for w in self.workers.values()):
+            tb.Button(f, text=self.t('pause_all'), bootstyle='secondary-outline', command=lambda: [w.pause() for w in self.workers.values()]).pack(side='right', padx=10)
+        if self.last:
+            tb.Button(f, text=self.t('open'), bootstyle='secondary-outline', command=lambda: os.startfile(self.last[0])).pack(side='right', padx=10)
+        self.f_cnt = self.lab(f, '', F_B)
+        self.f_cnt.pack(side='right', padx=16)
 
+    def build_ai(self, parent):
+        d = tk.Frame(parent, bg=CARD, highlightbackground=LINE, highlightthickness=1, width=400)
+        d.pack(side='right', fill='y')
+        d.pack_propagate(False)
+        self.lab(d, self.t('ai_t'), F_H, INK).pack(anchor='w', padx=18, pady=(14, 0))
+        self.lab(d, self.t('ai_hint'), wraplength=360, justify='left').pack(anchor='w', padx=18, pady=(2, 8))
+        qs = tk.Frame(d, bg=CARD)
+        qs.pack(fill='x', padx=14)
+        for q in self.t('ai_q'):
+            tb.Button(qs, text=q, bootstyle='secondary-outline', command=lambda q=q: self.ask(q)).pack(fill='x', pady=2)
+        ent = tk.Frame(d, bg=CARD)
+        ent.pack(side='bottom', fill='x', padx=14, pady=14)
+        e = tb.Entry(ent, font=F_B)
+        e.pack(side='left', fill='x', expand=True)
+        e.bind('<Return>', lambda ev: (self.ask(e.get()), e.delete(0, 'end')))
+        tb.Button(ent, text=self.t('ai_send'), bootstyle='primary', command=lambda: (self.ask(e.get()), e.delete(0, 'end'))).pack(side='left', padx=(8, 0))
+        self.chat_box = tk.Text(d, wrap='char' if self.cfg['lang'] == 'zh' else 'word', font=F_B, bg=CARD, fg=INK, relief='flat', padx=16, pady=8, spacing3=6)
+        self.chat_box.pack(fill='both', expand=True)
+        self.chat_box.tag_configure('me', foreground=ACCENT, font=(UI, 10, 'bold'))
+        self.chat_box.tag_configure('err', foreground=BAD)
+        self.render_chat()
+
+    # ---------- 每秒刷新：只改文字/进度，不重建 ----------
+    def tick(self):
+        try:
+            while True:
+                i, item = self.q.get_nowait()
+                self.chat[i] = item
+                self.render_chat()
+        except queue.Empty:
+            pass
+        self.refresh()
+        self.root.after(1000, self.tick)
+
+    def refresh(self):
+        tot = tot_n = 0
+        cnt = {'ok': 0, 'mid': 0, 'bad': 0}
+        for p in self.parts:
+            w, card, now = self.workers.get(p['k']), self.cards.get(p['k']), time.time()
+            if w and w.prog:
+                p['res'], p['got'], p['counts'], p['log'] = w.prog['json'], w.prog['done'], w.prog['counts'], w.log[-200:]
+                if w.page_url and self.cfg.get('url') != w.page_url:
+                    self.cfg['url'] = w.page_url
+                    save_json(CFG, self.cfg)
+            st = w.state if w else 'manual' if p['res'] else 'idle'
+            c = {'ok': 0, 'mid': 0, 'bad': 0}
+            for code, n in (p.get('counts') or {}).items():
+                c['ok' if code in GOOD else 'mid' if code in MID else 'bad'] += n
+            for k in cnt:
+                cnt[k] += c[k]
+            tot, tot_n = tot + p['got'], tot_n + p['n']
+            if not card:
+                continue
+            col = PILL[st]
+            card['pill'].configure(text=self.t('st_' + st), fg=col, bg={OK: '#DCFCE7', BAD: '#FEE2E2', WARN: '#FEF3C7', ACCENT: SOFT}.get(col, '#F1F5F9'))
+            card['frame'].configure(highlightbackground=col if st in ('done', 'stalled', 'disconnected') else LINE)
+            card['bar'].configure(value=p['got'])
+            cur = (w.prog or {}).get('cur') if w else None
+            card['l1'].configure(text=f"{p['got']}/{p['n']}   ✅ {c['ok']}   ⚠ {c['mid']}   ❌ {c['bad']}")
+            card['l2'].configure(text=self.t('w_rows').format(a=p['a'], b=p['b']) + (' · ' + self.t('w_cur').format(r=cur) if cur else ''))
+            eta = ''
+            if st == 'running':
+                t0, d0 = self.rt.setdefault(p['k'], (now, p['got']))
+                rate = (p['got'] - d0) / max(1, now - t0)
+                eta = self.t('w_eta').format(e=mmss(now - t0), r=mmss((p['n'] - p['got']) / rate) if rate else '…')
+            card['l3'].configure(text=eta)
+            act = 'b_open' if st in ('idle', 'disconnected', 'manual') else 'b_resume' if st in ('paused', 'stopped') else 'b_pause'
+            card['main'].configure(text=self.t(act), state='disabled' if st == 'done' else 'normal', command=lambda p=p, a=act: self.act(p, a))
+            hid = p['k'] in self.hidden
+            card['vis'].configure(text=self.t('b_show' if hid else 'b_hide'), state='normal' if w and w.tab else 'disabled', command=lambda p=p: self.toggle_vis(p))
+        if hasattr(self, 'f_bar'):
+            self.f_bar.configure(maximum=max(1, tot_n), value=tot)
+            self.f_txt.configure(text=f'{tot}/{tot_n}' if tot_n else '')
+            self.f_cnt.configure(text=f"✅ {cnt['ok']}   ⚠ {cnt['mid']}   ❌ {cnt['bad']}" if tot_n else '')
+        if self.parts and int(time.time()) % 5 == 0:
+            self.save_session()
+
+    # ---------- 动作 ----------
     def set_status(self, s, color=MUTED):
         self.status.configure(text=s, fg=color)
 
     def set_lang(self, lang):
         self.cfg['lang'] = lang
-        save_cfg(self.cfg)
+        save_json(CFG, self.cfg)
         self.build()
 
     def toggle_adv(self):
         self.adv_open = not self.adv_open
         self.build()
 
-    # ---------- 1 ----------
+    def toggle_ai(self):
+        self.ai_open = not self.ai_open
+        self.build()
+
     def pick(self):
         p = filedialog.askopenfilename(filetypes=[('Excel', '*.xlsx *.xlsm')], initialdir=str(Path(self.cfg['xlsx']).parent) if self.cfg['xlsx'] else None)
-        if p:
-            self.load(p)
-            self.parts, self.last = [], None
+        if p and self.load(p):
+            for w in self.workers.values():
+                w.stop()
+            self.parts, self.last, self.workers = [], None, {}
             self.save_session()
             self.build()
 
@@ -380,118 +328,202 @@ class App:
             self.data = None
             if not quiet:
                 messagebox.showerror(self.t('title'), f'{p}\n\n{e}')
-            return
+            return False
         self.cfg['xlsx'] = p
-        save_cfg(self.cfg)
+        save_json(CFG, self.cfg)
+        return True
 
-    # ---------- 2 ----------
     def selection(self, quiet=False):
         if not self.data:
             return None
         v = {k: x.get().strip() for k, x in self.vars.items()}
         try:
-            num = {k: int(v[k]) if v[k] else None for k in ('from', 'to', 'lote')}
-            rows = set(ints(v['rows'])) or None
+            num = {k: int(v[k]) if v[k] else None for k in ('from', 'to', 'lote', 'limit')}
+            rows = {int(x) for x in v['rows'].replace(',', ' ').split()}
         except ValueError:
-            if not quiet:
-                messagebox.showwarning(self.t('title'), self.t('bad_num'))
-            return None
+            return None if quiet else messagebox.showwarning(self.t('title'), self.t('bad_num'))
+        self.limit = num['limit']
         return [d for d in self.data if (not rows or d['r'] in rows) and (not num['lote'] or d['lote'] == num['lote'])
                 and (not num['from'] or d['r'] >= num['from']) and (not num['to'] or d['r'] <= num['to'])]
 
-    def gen(self):
+    def start_all(self):
         if not self.data:
             return messagebox.showwarning(self.t('title'), self.t('no_xlsx'))
         sel = self.selection()
-        if sel is None:
-            return
         if not sel:
-            return messagebox.showwarning(self.t('title'), self.t('none_sel').format(a=self.data[0]['r'], b=self.data[-1]['r']))
-        try:
-            limit = int(self.vars['limit'].get()) if self.vars['limit'].get().strip() else None
-        except ValueError:
-            return messagebox.showwarning(self.t('title'), self.t('bad_num'))
-        if any(p['res'] for p in self.parts) and not messagebox.askyesno(self.t('title'), self.t('regen')):
-            return
-        mode, win = self.vars['mode'].get(), int(self.vars['win'].get())
-        auto = core.autorun_cmd(mode, limit=limit, all=mode == 'check')
-        APPDIR.mkdir(parents=True, exist_ok=True)
-        self.parts, self.last = [], None
-        chunks = core.split_parts(sel, win)
-        for k, part in enumerate(chunks, 1):
-            ns = '' if len(chunks) == 1 else f'_w{k}'
-            path = APPDIR / f'script_w{k}.js'
-            path.write_text(core.build_script(part, self.cfg['lang'], auto, ns=ns), encoding='utf-8')
-            self.parts.append({'k': k, 'rows': [x['r'] for x in part], 'a': part[0]['r'], 'b': part[-1]['r'], 'n': len(part),
-                               'ns': ns, 'path': str(path), 'res': None, 'got': 0})
+            return sel is None or messagebox.showwarning(self.t('title'), self.t('none_sel').format(a=self.data[0]['r'], b=self.data[-1]['r']))
+        mode, chunks = self.vars['mode'].get(), core.split_parts(sel, int(self.vars['win'].get()))
+        cmd = core.autorun_cmd(mode, limit=self.limit, all=mode == 'check')
+        if [(p['rows'], p.get('cmd'), p.get('lang')) for p in self.parts] != [([x['r'] for x in ch], cmd, self.cfg['lang']) for ch in chunks]:
+            if any(p['got'] for p in self.parts) and not messagebox.askyesno(self.t('title'), self.t('regen')):
+                return
+            for w in self.workers.values():
+                w.stop()
+            self.workers, self.last, self.rt, self.parts = {}, None, {}, []
+            for k, ch in enumerate(chunks, 1):
+                ns, path = '' if len(chunks) == 1 else f'_w{k}', APPDIR / f'script_w{k}.js'
+                APPDIR.mkdir(parents=True, exist_ok=True)
+                path.write_text(core.build_script(ch, self.cfg['lang'], ns=ns), encoding='utf-8')
+                self.parts.append({'k': k, 'rows': [x['r'] for x in ch], 'a': ch[0]['r'], 'b': ch[-1]['r'], 'n': len(ch), 'ns': ns, 'path': str(path),
+                                   'cmd': cmd, 'lang': self.cfg['lang'], 'res': None, 'got': 0})
+        if not self.browsers:
+            messagebox.showwarning(self.t('title'), self.t('no_browser'))
+        else:
+            self.cfg['browser'] = self.vars['browser'].get()
+            save_json(CFG, self.cfg)
+            for p in self.parts:
+                self.start_worker(p)
         self.save_session()
         self.build()
-        self.copy_part(self.parts[0])
+
+    def start_worker(self, p, launch=True):
+        w = self.workers.get(p['k'])
+        if w and w.is_alive():
+            return w.reopen() or w.resume()
+        exe = self.browsers.get(self.cfg.get('browser')) or next(iter(self.browsers.values()), None)
+        if not exe:
+            return
+        w = self.workers[p['k']] = runner.Worker(p['k'], Path(p['path']).read_text(encoding='utf-8'), p['cmd'], exe, APPDIR / 'profiles' / f"w{p['k']}",
+                                                 9300 + p['k'], self.cfg.get('url') or 'about:blank', launch=launch)
+        w.log = list(p.get('log') or [])
+        w.start()
+        p['started'] = True
+
+    def act(self, p, a):
+        w = self.workers.get(p['k'])
+        if a == 'b_pause' and w:
+            w.pause()
+        else:
+            self.start_worker(p)
+
+    def toggle_vis(self, p):
+        self.hidden ^= {p['k']}
+        w = self.workers.get(p['k'])
+        if w:
+            (w.hide if p['k'] in self.hidden else w.show)()
 
     def copy_part(self, p):
-        to_clip(Path(p['path']).read_text(encoding='utf-8'), Path(p['path']))
-        self.set_status('✓ ' + self.t('w_copied').format(k=p['k']), OK_C)
-
-    def clip_small(self, s):
-        self.root.clipboard_clear()
-        self.root.clipboard_append(s)
-        self.set_status('✓ ' + s, OK_C)
+        to_clip(Path(p['path']).read_text(encoding='utf-8') + '\n' + p['cmd'], APPDIR / 'clip.js')
+        self.set_status('✓ ' + self.t('w_copied').format(k=p['k']), OK)
 
     def paste_part(self, p):
         try:
             s = self.root.clipboard_get().strip().strip("'")
             res, chk = core.parse_results(s)
-        except tk.TclError:
-            return messagebox.showerror(self.t('title'), self.t('bad_json'))
         except Exception as e:
             return messagebox.showerror(self.t('title'), self.t('bad_json') + str(e))
         mine = (set(res) | set(chk)) & set(p['rows'])
         if not mine:
             return messagebox.showerror(self.t('title'), self.t('w_wrong').format(k=p['k']))
         p['res'], p['got'] = s, len(mine)
+        p['counts'] = {}
+        for r in mine:
+            code = (chk.get(r) or {}).get('st') or res[r]['status']
+            p['counts'][code] = p['counts'].get(code, 0) + 1
         self.save_session()
-        self.build()
-        self.set_status('✓ ' + self.t('w_t').format(k=p['k']) + ' · ' + self.t('w_got').format(m=len(mine), n=p['n']), OK_C)
+        self.refresh()
+        self.set_status(f"✓ {self.t('w_t').format(k=p['k'])} · {len(mine)}/{p['n']}", OK)
 
-    # ---------- 3 ----------
+    def show_log(self, p):
+        w = tb.Toplevel(self.root)
+        w.title(f"{self.t('m_log')} · {self.t('w_t').format(k=p['k'])}")
+        w.geometry('560x420')
+        tx = tk.Text(w, font=('Consolas', 10), relief='flat', padx=14, pady=10)
+        w_ = self.workers.get(p['k'])
+        tx.insert('1.0', '\n'.join(f'{t}  {e:<12} {d}' for t, e, d in (w_.log if w_ else p.get('log') or [])) or '—')
+        tx.configure(state='disabled')
+        tx.pack(fill='both', expand=True)
+
     def write(self):
-        if not self.cfg['xlsx']:
-            return messagebox.showwarning(self.t('title'), self.t('no_xlsx'))
         chunks = [p['res'] for p in self.parts if p['res']]
         if not chunks:
             return messagebox.showwarning(self.t('title'), self.t('no_res'))
         try:
             out, _ = core.writeback(self.cfg['xlsx'], chunks, self.cfg['lang'])
-        except PermissionError as e:
-            return messagebox.showerror(self.t('title'), f'{e}\n\nExcel?')
         except Exception as e:
-            return messagebox.showerror(self.t('title'), self.t('bad_json') + str(e))
+            return messagebox.showerror(self.t('title'), f'{e}\n\nExcel?')
         res, chk = core.parse_results(chunks)
         self.last = (str(out), core.summarize(res, chk, {r for p in self.parts for r in p['rows']}))
         self.save_session()
         self.build()
-        self.set_status('✓ ' + self.t('written').format(p=out), OK_C)
+        self.set_status('✓ ' + self.t('written').format(p=out), OK)
 
-    def open_out(self):
-        if self.last and Path(self.last[0]).exists():
-            os.startfile(self.last[0])
-
-    # ---------- 会话：关掉再打开，分好的窗口和粘贴的结果都还在 ----------
     def save_session(self):
-        APPDIR.mkdir(parents=True, exist_ok=True)
-        SESSION.write_text(json.dumps({'xlsx': self.cfg['xlsx'], 'parts': self.parts, 'last': self.last}, ensure_ascii=False), encoding='utf-8')
+        save_json(SESSION, {'xlsx': self.cfg['xlsx'], 'parts': self.parts, 'last': self.last})
 
-    def restore(self):
-        try:
-            s = json.loads(SESSION.read_text(encoding='utf-8'))
-        except Exception:
+    # ---------- AI ----------
+    def render_chat(self):
+        if not self.ai_open:
             return
-        if s.get('xlsx') == self.cfg['xlsx'] and all(Path(p['path']).exists() for p in s.get('parts', [])):
-            self.parts, self.last = s.get('parts', []), s.get('last')
+        b = self.chat_box
+        b.configure(state='normal')
+        b.delete('1.0', 'end')
+        for who, text in self.chat:
+            b.insert('end', (self.t('ai_you') if who == 'me' else 'AI') + '\n', 'me' if who == 'me' else '')
+            b.insert('end', text + '\n\n', 'err' if who == 'err' else '')
+        b.configure(state='disabled')
+        b.see('end')
+
+    def ask(self, q):
+        q = q.strip()
+        if not q:
+            return
+        cfg = dict(self.cfg['ai'], key=ai.unprotect(self.cfg['ai'].get('key', '')))
+        if not cfg['key']:
+            self.chat += [('me', q), ('err', self.t('ai_nokey'))]
+            return self.render_chat()
+        self.idx = self.idx or ai.Index(ai.chunks(ai.KB.read_text(encoding='utf-8')))
+        chunks = [p['res'] for p in self.parts if p['res']]
+        res, chk = core.parse_results(chunks) if chunks else ({}, {})
+        prog = [{'window': p['k'], 'rows': f"{p['a']}-{p['b']}", 'done': p['got'], 'of': p['n'], 'counts': p.get('counts'),
+                 'state': self.workers[p['k']].state if p['k'] in self.workers else None} for p in self.parts]
+        ctx = '\n\n'.join(self.idx.search(q)) + '\n\nwindows: ' + json.dumps(prog, ensure_ascii=False) + '\n' + ai.row_context(q, res, chk, self.data or [])
+        hist = [(a[1], b[1]) for a, b in zip(self.chat[::2], self.chat[1::2]) if a[0] == 'me' and b[0] == 'ai'][-4:]
+        self.chat += [('me', q), ('ai', self.t('ai_wait'))]
+        i = len(self.chat) - 1      # 回答填回自己那一格（连问两句也不会错位）
+        self.render_chat()
+
+        def job():
+            try:
+                self.q.put((i, ('ai', ai.ask(cfg, q, ctx, self.cfg['lang'], hist))))
+            except Exception as e:
+                self.q.put((i, ('err', str(e))))
+        threading.Thread(target=job, daemon=True).start()
+
+    def settings(self):
+        w = tb.Toplevel(self.root)
+        w.title(self.t('set_t'))
+        w.geometry('560x330')
+        f = tk.Frame(w, bg=CARD, padx=22, pady=18)
+        f.pack(fill='both', expand=True)
+        a = self.cfg['ai']
+        v = {k: tk.StringVar(value=a.get(k, '')) for k in ('provider', 'base_url', 'model')}
+        v['key'] = tk.StringVar(value=ai.unprotect(a.get('key', '')))
+
+        def fill(_=None):
+            _, base, model = ai.PROVIDERS[v['provider'].get()]
+            v['base_url'].set(base)
+            v['model'].set(model)
+        for i, (k, lk) in enumerate((('provider', 'set_prov'), ('base_url', 'set_url'), ('model', 'set_model'), ('key', 'set_key'))):
+            self.lab(f, self.t(lk)).grid(row=i, column=0, sticky='w', pady=5)
+            e = tb.Combobox(f, textvariable=v[k], values=list(ai.PROVIDERS), state='readonly', width=44) if k == 'provider' else \
+                tb.Entry(f, textvariable=v[k], width=46, show='•' if k == 'key' else '')
+            e.grid(row=i, column=1, sticky='we', padx=(12, 0))
+            if k == 'provider':
+                e.bind('<<ComboboxSelected>>', fill)
+        if not a.get('model'):
+            fill()
+        self.lab(f, self.t('set_note'), wraplength=500, justify='left').grid(row=4, column=0, columnspan=2, sticky='w', pady=(12, 10))
+
+        def save():
+            self.cfg['ai'] = {**{k: v[k].get().strip() for k in ('provider', 'base_url', 'model')}, 'key': ai.protect(v['key'].get().strip())}
+            save_json(CFG, self.cfg)
+            w.destroy()
+        tb.Button(f, text=self.t('save'), bootstyle='primary', command=save).grid(row=5, column=1, sticky='e')
 
 
 def selftest(xlsx, outdir):
-    """exe 自检：读 Excel → 生成三种语言脚本 → 多窗口分 3 份 → 用两份假结果合并写回。"""
+    """exe 自检：读 Excel → 三语脚本 → 分 3 份 → 两份假结果合并写回 → 知识库检索。"""
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     d = core.read_xlsx(xlsx)
@@ -502,7 +534,8 @@ def selftest(xlsx, outdir):
         (out / f'script_w{k}.js').write_text(core.build_script(part, 'zh', core.autorun_cmd('check', all=True), ns=f'_w{k}'), encoding='utf-8')
     fake = [json.dumps({'results': {str(p[0]['r']): {'status': 'ok', 'det': 'selftest', 't': ''}}, 'check': {}}) for p in parts]
     p, s = core.writeback(xlsx, fake, 'zh', out / 'selftest_resultado.xlsx')
-    (out / 'selftest.txt').write_text(f'OK {len(d)} parts={[len(x) for x in parts]} {p} {s}', encoding='utf-8')
+    hit = ai.Index(ai.chunks(ai.KB.read_text(encoding='utf-8'))).search('sobreposto', 1)[0][:20]
+    (out / 'selftest.txt').write_text(f'OK {len(d)} parts={[len(x) for x in parts]} {p} {s} browsers={sorted(cdp.find_browsers())} kb={hit}', encoding='utf-8')
 
 
 if __name__ == '__main__':
@@ -515,4 +548,9 @@ if __name__ == '__main__':
         except tk.TclError:
             pass
         App(root)
+        try:
+            import pyi_splash     # exe 启动画面：界面出来就关掉
+            pyi_splash.close()
+        except ImportError:
+            pass
         root.mainloop()

@@ -5,5 +5,5 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--windowed', '--name', 'ProtheusAfastamento',
-                '--icon', str(HERE / 'icon.ico'), '--add-data', f'{HERE / "afast_template.js"};.', '--add-data', f'{HERE / "icon.ico"};.', '--add-data', f'{HERE / "icon.png"};.', '--collect-all', 'ttkbootstrap', str(HERE / 'app.pyw')], cwd=HERE, check=True)
+                '--icon', str(HERE / 'icon.ico'), '--splash', str(HERE / 'splash.png'), '--add-data', f'{HERE / "afast_template.js"};.', '--add-data', f'{HERE / "icon.ico"};.', '--add-data', f'{HERE / "icon.png"};.', '--add-data', f'{HERE / "kb"};kb', '--collect-all', 'ttkbootstrap', '--collect-submodules', 'anthropic', str(HERE / 'app.pyw')], cwd=HERE, check=True)
 print(HERE / 'dist' / 'ProtheusAfastamento.exe')
