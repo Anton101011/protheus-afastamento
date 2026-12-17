@@ -1,0 +1,22 @@
+// node tests/test_progress.mjs — 桌面工具轮询用的只读接口 ready() / progress()
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert';
+const tpl = readFileSync(new URL('../afast_template.js', import.meta.url), 'utf8');
+const rec = (r) => ({ r, lote: 1, reg: String(r).padStart(6, '0'), nome: 'N' + r, aus: '004', ini: '2026-11-01', fim: '2026-11-01', dias: 1, cid: '' });
+const store = { afast_results_w1: JSON.stringify({ 2: { r: 2, status: 'ok', det: 'x' }, 77: { r: 77, status: 'fail', det: 'other' } }) };
+globalThis.window = {};
+globalThis.document = { querySelectorAll: () => [] };
+globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+const realLog = console.log; console.log = () => {};
+new Function(tpl.replace('/*__DATA__*/[]', JSON.stringify([rec(2), rec(3)])).replace('/*__LANG__*/zh', 'pt').replace("'/*__NS__*/'", "'_w1'"))();
+console.log = realLog;
+assert.equal(window.__a.ready(), false);
+const p = window.__a.progress();
+assert.equal(p.running, false);
+assert.equal(p.n, 2);
+assert.equal(p.done, 1);
+assert.deepEqual(p.counts, { ok: 1 });
+assert.equal(p.cur, null);
+assert.equal(p.mode, '');
+assert.deepEqual(Object.keys(JSON.parse(p.json).results), ['2']);
+console.log('progress ok');
