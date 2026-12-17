@@ -314,6 +314,12 @@
             : /save|salvar|gravar/i.test(t) ? by(/^(no|não|nao)$/i) : by(/^(close|fechar|ok)$/i);
           if (b) { click1(inner(b)); await waitFor(() => !popup(), 6000); await sleep(800); } else key(document.activeElement || document.body, 'Escape');
         } else if (mGrid()) {
+          // 格子编辑框里留着系统不认的值（比如 CID）时 Close 没反应 → 先清空编辑框再按 Esc
+          let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+          if (a?.tagName === 'INPUT' && a.value) {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(a, '');
+            a.dispatchEvent(new Event('input', { bubbles: true, composed: true })); key(a, 'Escape'); await sleep(800);
+          }
           document.activeElement?.blur?.(); await mIdle();
           const cb = button(/^(close|fechar)$/i); if (cb) click1(inner(cb));
           await waitFor(() => !mGrid() || popup(), 15000);
