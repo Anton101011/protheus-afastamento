@@ -27,7 +27,8 @@ LANGS = {'中文': 'zh', 'English': 'en', 'Português': 'pt'}
 BG, CARD, LINE, INK, MUTED, ACCENT, OK, WARN, BAD, SOFT = '#F5F7FB', '#FFFFFF', '#E6E9F0', '#0F172A', '#64748B', '#2563EB', '#16A34A', '#D97706', '#DC2626', '#EEF2FF'
 UI = 'Microsoft YaHei UI'
 F_T, F_H, F_B, F_S, F_N = (UI, 15, 'bold'), (UI, 11, 'bold'), (UI, 10), (UI, 9), ('Segoe UI Semibold', 17)
-PILL = {'idle': MUTED, 'connecting': ACCENT, 'login': WARN, 'ready': OK, 'running': ACCENT, 'paused': MUTED, 'stalled': BAD, 'stopped': WARN, 'disconnected': BAD, 'done': OK, 'manual': OK}
+PILL = {'idle': MUTED, 'connecting': ACCENT, 'login': WARN, 'ready': OK, 'running': ACCENT, 'paused': MUTED, 'stalled': BAD, 'stopped': WARN, 'done': OK, 'manual': OK}
+AUTOSAVE = 180           # 运行中每 3 分钟自动写一次汇总 Excel
 GOOD, MID = {'ok', 'exists'}, {'overlap', 'diff'}
 
 
@@ -64,17 +65,22 @@ class App:
         self.data, self.parts, self.workers, self.last, self.rt = None, [], {}, None, {}
         self.adv_open = self.ai_open = False
         self.hidden, self.cards = set(), {}
+        self.wsig, self.wt, self.writing, self.wdone = None, time.time(), False, None   # 自动写汇总
         self.chat, self.q, self.idx = [], queue.Queue(), None
         self.vars = {k: tk.StringVar(value=d) for k, d in (('mode', 'start'), ('win', '1'), ('from', ''), ('to', ''), ('lote', ''), ('limit', ''), ('rows', ''),
                                                            ('browser', self.cfg['browser'] if self.cfg['browser'] in self.browsers else next(iter(self.browsers), '')))}
         root.geometry('1320x860')
         root.minsize(1120, 720)
         root.configure(bg=BG)
+        root.protocol('WM_DELETE_WINDOW', self.on_close)
         if self.cfg['xlsx'] and Path(self.cfg['xlsx']).exists():
             self.load(self.cfg['xlsx'], quiet=True)
             s = load_json(SESSION, {})
             if s.get('xlsx') == self.cfg['xlsx']:
                 self.parts, self.last = s.get('parts', []), s.get('last')
+                for k, v in s.get('vars', {}).items():     # 窗口数、范围、每窗最多也恢复：再点「开始」不会被当成重新分配
+                    if k in self.vars and k != 'browser':
+                        self.vars[k].set(v)
                 for p in self.parts:
                     if p.get('started'):
                         self.start_worker(p, launch=False, arm=p.get('armed', True))     # 工具重开：连回还开着的浏览器
@@ -255,6 +261,7 @@ class App:
         except queue.Empty:
             pass
         self.refresh()
+        self.autosave()
         self.root.after(1000, self.tick)
 
     def refresh(self):
@@ -265,11 +272,13 @@ class App:
             if w and w.prog:
                 p['res'], p['got'], p['counts'], p['log'] = w.prog['json'], w.prog['done'], w.prog['counts'], w.log[-200:]
             if w:
-                p['armed'] = w.armed
+                p['armed'], p['paused'] = w.armed, w.paused
                 if w.page_url and self.cfg.get('url') != w.page_url:
                     self.cfg['url'] = w.page_url
                     save_json(CFG, self.cfg)
             st = w.state if w else 'manual' if p['res'] else 'idle'
+            if st == 'paused' and not w.tab and p['n'] and p['got'] >= p['n']:
+                st = 'done'                   # 做完了才关的浏览器
             c = {'ok': 0, 'mid': 0, 'bad': 0}
             for code, n in (p.get('counts') or {}).items():
                 c['ok' if code in GOOD else 'mid' if code in MID else 'bad'] += n
@@ -280,9 +289,9 @@ class App:
                 continue
             col = PILL[st]
             card['pill'].configure(text=self.t('st_' + st), fg=col, bg={OK: '#DCFCE7', BAD: '#FEE2E2', WARN: '#FEF3C7', ACCENT: SOFT}.get(col, '#F1F5F9'))
-            card['frame'].configure(highlightbackground=col if st in ('done', 'stalled', 'disconnected') else LINE)
+            card['frame'].configure(highlightbackground=col if st in ('done', 'stalled') else LINE)
             card['bar'].configure(value=p['got'])
-            cur = (w.prog or {}).get('cur') if w else None
+            cur = (w.prog or {}).get('cur') if w and st in ('running', 'stalled') else None
             card['l1'].configure(text=f"{p['got']}/{p['n']}   ✅ {c['ok']}   ⚠ {c['mid']}   ❌ {c['bad']}")
             card['l2'].configure(text=self.t('w_rows').format(a=p['a'], b=p['b']) + (' · ' + self.t('w_cur').format(r=cur) if cur else ''))
             eta = ''
@@ -291,10 +300,13 @@ class App:
                 rate = (p['got'] - d0) / max(1, now - t0)
                 eta = self.t('w_eta').format(e=mmss(now - t0), r=mmss((p['n'] - p['got']) / rate) if rate else '…')
             card['l3'].configure(text=eta)
-            act = 'b_open' if st in ('idle', 'disconnected', 'manual') else 'b_go' if st == 'ready' or (st == 'login' and not w.armed) else 'b_resume' if st in ('paused', 'stopped') else 'b_pause'
+            act = 'b_open' if st in ('idle', 'manual') else 'b_go' if st == 'ready' or (st == 'login' and not w.armed) else 'b_resume' if st in ('paused', 'stopped') else 'b_pause'
             card['main'].configure(text=self.t(act), state='disabled' if st == 'done' else 'normal', command=lambda p=p, a=act: self.act(p, a))
             hid = p['k'] in self.hidden
-            card['vis'].configure(text=self.t('b_show' if hid else 'b_hide'), state='normal' if w and w.tab else 'disabled', command=lambda p=p: self.toggle_vis(p))
+            if w and not w.tab and st != 'done':      # 浏览器关着：这里变成「打开浏览器」（只打开去登录，暂停的仍暂停）
+                card['vis'].configure(text=self.t('open_b'), state='normal', command=lambda p=p: self.open_browser(p))
+            else:
+                card['vis'].configure(text=self.t('b_show' if hid else 'b_hide'), state='normal' if w and w.tab else 'disabled', command=lambda p=p: self.toggle_vis(p))
         if hasattr(self, 'f_bar'):
             self.f_bar.configure(maximum=max(1, tot_n), value=tot)
             self.f_txt.configure(text=f'{tot}/{tot_n}' if tot_n else '')
@@ -384,16 +396,29 @@ class App:
         self.save_session()
         self.build()
 
+    def seed(self, p):
+        return core.seed_js(p['res'], p['ns']) if p.get('res') else ''
+
+    def open_browser(self, p):
+        w = self.workers.get(p['k'])
+        if w and w.is_alive():
+            w.seed = self.seed(p)
+            w.open_browser()
+        else:
+            self.start_worker(p, arm=False)
+
     def start_worker(self, p, launch=True, arm=True):
         w = self.workers.get(p['k'])
         if w and w.is_alive():
+            w.seed = self.seed(p)
             w.reopen()
             return arm and (w.resume() if w.armed else w.go())
         exe = self.browsers.get(self.cfg.get('browser')) or next(iter(self.browsers.values()), None)
         if not exe:
             return
         w = self.workers[p['k']] = runner.Worker(p['k'], Path(p['path']).read_text(encoding='utf-8'), p['cmd'], exe, APPDIR / 'profiles' / f"w{p['k']}",
-                                                 9300 + p['k'], self.cfg.get('url') or DEFAULT_URL, launch=launch, armed=arm)
+                                                 9300 + p['k'], self.cfg.get('url') or DEFAULT_URL, launch=launch, armed=arm,
+                                                 paused=p.get('paused', False) and not launch, seed=self.seed(p))
         w.log = list(p.get('log') or [])
         w.start()
         p['started'], p['armed'] = True, arm
@@ -459,8 +484,63 @@ class App:
         self.build()
         self.set_status('✓ ' + self.t('written').format(p=out), OK)
 
+    def autosave(self):
+        """运行中每 3 分钟、全部完成时，后台写汇总 Excel（只在有新结果时）。写不进去（Excel 开着）→ 定时的只提示，最后一次弹窗重试。"""
+        if self.wdone:
+            final, out, err = self.wdone
+            self.wdone, self.writing = None, False
+            if err is None:
+                first = self.last is None
+                res, chk = core.parse_results([p['res'] for p in self.parts if p['res']])
+                self.last = (str(out), core.summarize(res, chk, {r for p in self.parts for r in p['rows']}))
+                self.save_session()
+                if first or final:
+                    self.build()
+                self.set_status('✓ ' + self.t('autosaved').format(t=time.strftime('%H:%M')), OK)
+            else:
+                self.wsig = None
+                if final and messagebox.askretrycancel(self.t('title'), self.t('locked_final').format(p=Path(self.cfg['xlsx']).stem + '_resultado.xlsx')):
+                    self.wt = 0
+                elif not final:
+                    self.set_status('⚠ ' + self.t('locked'), WARN)
+            return
+        chunks = [p['res'] for p in self.parts if p['res']]
+        sig = tuple(p['got'] for p in self.parts)
+        if self.writing or not chunks or sig == self.wsig:
+            return
+        states = [w.state for w in self.workers.values()]
+        final = bool(self.parts) and all(p['n'] and p['got'] >= p['n'] for p in self.parts)
+        if not final and not ('running' in states and time.time() - self.wt >= AUTOSAVE):
+            return
+        self.writing, self.wsig, self.wt = True, sig, time.time()
+        xlsx, lang = self.cfg['xlsx'], self.cfg['lang']
+
+        def job():
+            try:
+                self.wdone = (final, core.writeback(xlsx, chunks, lang)[0], None)
+            except Exception as e:
+                self.wdone = (final, None, e)
+        threading.Thread(target=job, daemon=True).start()
+
+    def on_close(self):
+        """关软件 = 全部暂停（当前这条做完再停，浏览器留着），存好进度、写一次汇总再关。"""
+        for w in self.workers.values():
+            if w.armed and w.state != 'done' and not w.paused:
+                w.pause()
+        self.refresh()
+        chunks = [p['res'] for p in self.parts if p['res']]
+        if chunks and tuple(p['got'] for p in self.parts) != self.wsig and not self.writing:
+            try:
+                core.writeback(self.cfg['xlsx'], chunks, self.cfg['lang'])
+            except Exception:
+                pass                          # Excel 开着写不进去：进度已存，下次打开再写
+        self.save_session()
+        for w in self.workers.values():
+            w.stop()
+        self.root.destroy()
+
     def save_session(self):
-        save_json(SESSION, {'xlsx': self.cfg['xlsx'], 'parts': self.parts, 'last': self.last})
+        save_json(SESSION, {'xlsx': self.cfg['xlsx'], 'parts': self.parts, 'last': self.last, 'vars': {k: v.get() for k, v in self.vars.items()}})
 
     # ---------- AI ----------
     def render_chat(self):

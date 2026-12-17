@@ -21,13 +21,14 @@ EN: the script needs the English Protheus UI; otherwise the card stays on "waiti
 自动驾驶模式下工具会模拟「页面在焦点」并关闭后台节流：窗口可以点「隐藏」最小化到任务栏，或被别的窗口挡住，照样跑；不用再在 DevTools 里勾 Emulate a focused page。电脑不能睡眠、不能锁屏断网（建议同时开「不息屏工具」）。
 EN: in autopilot the window can be hidden/minimized or covered and keeps running; the PC must not sleep. PT: no piloto automático a janela pode ficar minimizada ou coberta e continua rodando; o PC não pode suspender.
 
-## 断线、刷新、卡住 · Disconnected, reload, stalled · Desconectado, recarregar, travado
+## 断线、关浏览器、关工具、卡住 · Closed browser, closing the tool, reload, stalled · Navegador fechado, fechar a ferramenta, recarregar, travado
 每 3 秒存一次进度和事件日志（卡片 ⋯ → 日志）。
 - 页面刷新 / Protheus 超时回到登录页：重新登录并打开 Leave File，工具自动重新注入脚本，从断点继续，已完成的不重做。
-- 浏览器窗口被关掉：卡片显示「断线」，点「打开」用同一个浏览器资料夹重开（登录状态还在），接着做。
+- 浏览器窗口被关掉：卡片自动变「已暂停」。点卡片上的「打开浏览器」重新打开（只打开、不开跑），登录并打开 Leave File 后点「续跑」；也可以直接点「续跑」，打开后就绪就接着跑。已做完的行不重做（浏览器里每行都存，工具里也每 5 秒存一份，续跑前会写回浏览器）。
 - 3 分钟没进展：显示「卡住」。点「显示」看看页面是不是有弹窗；处理后会自动继续。
-- 关掉本工具不影响浏览器里正在跑的脚本；再打开工具会自动连回去。
-EN: progress is saved every 3 s; after reload/login the tool re-injects and resumes; closed browser → "disconnected" → Open; no progress 3 min → "stalled", Show the window. PT: o progresso é salvo a cada 3 s; depois de recarregar/entrar de novo, continua de onde parou; navegador fechado → "desconectado" → Abrir; 3 min sem progresso → "travado", Mostrar a janela.
+- 关掉本工具 = 全部暂停：每个窗口做完当前这条就停，浏览器窗口留着，同时写一次汇总 Excel。再打开工具，卡片显示「已暂停」，点「续跑」或「开始」继续；浏览器已经关了就先点「打开浏览器」。
+- 汇总 Excel 自动保存：运行中每 3 分钟写一次 <原名>_resultado.xlsx（有新结果才写），全部完成再写最终版；文件在 Excel 里开着写不进去时会提示，关掉 Excel 后自动重试。
+EN: progress is saved every 3 s; after reload/login the tool re-injects and resumes; closed browser → "Paused": Open browser on the card, log in, Resume (or just Resume); closing the tool pauses all windows after the current row and keeps the browsers; the summary Excel is auto-saved every 3 min while running and when all is done; no progress 3 min → "stalled", Show the window. PT: o progresso é salvo a cada 3 s; depois de recarregar/entrar de novo, continua de onde parou; navegador fechado → "Pausado": Abrir navegador no cartão, entre, Retomar (ou só Retomar); fechar a ferramenta pausa todas as janelas depois da linha atual e mantém os navegadores; a planilha resumo é salva a cada 3 min e ao concluir; 3 min sem progresso → "travado", Mostrar a janela.
 
 ## 多窗口 · Several windows · Várias janelas
 窗口数 2–6：按人分份（同一个工号只在一份里），每份一个独立浏览器窗口和独立结果存储，互不覆盖。每个窗口第一次需要单独登录。可以选 Chrome 或 Edge。

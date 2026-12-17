@@ -85,6 +85,15 @@ def _when(t):
         return datetime.min
 
 
+def seed_js(text, ns=''):
+    """软件里存的进度（progress 的 json）→ 注入前执行的 JS：写回浏览器存储，只补浏览器里没有的行。"""
+    d = json.loads(text) if text else {}
+    keep = {k: d.get(k) or {} for k in ('results', 'check')}
+    return ("(() => { const d = %s; for (const [k, s] of [['results', 'afast_results%s'], ['check', 'afast_check%s']]) { let c = {};"
+            " try { c = JSON.parse(localStorage.getItem(s) || '{}'); } catch (e) {} for (const r in d[k]) if (!(r in c)) c[r] = d[k][r];"
+            " localStorage.setItem(s, JSON.stringify(c)); } })();") % (json.dumps(keep, ensure_ascii=False), ns, ns)
+
+
 def parse_results(text):
     """copy(__a.json()) 的内容（一段或多段 list，按顺序合并）→ (results, check)，键为 Excel 行号。
     某行核对之后又重跑过（录入时间更晚）→ 那次核对已过时，丢掉。"""

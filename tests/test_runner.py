@@ -77,13 +77,54 @@ def test_pause_resume(worker):
     wait(worker, lambda: worker.state == 'done')
 
 
-def test_browser_closed_is_disconnected(worker):
+def test_browser_closed_is_paused(worker):
     wait(worker, lambda: worker.state == 'running')
     worker.tab.proc.kill()
-    wait(worker, lambda: worker.state == 'disconnected')
-    assert 'disconnected' in [e for _, e, _ in worker.log]
-    worker.reopen()                                           # 点「打开」：同一个资料夹重开，结果还在，接着做
+    wait(worker, lambda: worker.state == 'paused' and worker.tab is None)   # 浏览器关了 → 自动「已暂停」
+    assert 'browser_closed' in [e for _, e, _ in worker.log]
+    worker.open_browser()                                     # 卡片「打开浏览器」：重开、就绪，但还是暂停
+    wait(worker, lambda: worker.tab is not None and worker.prog and worker.state == 'paused' and worker.page_url)
+    n = worker.prog['done']
+    time.sleep(1)
+    assert worker.state == 'paused' and worker.prog['done'] == n and not worker.prog['running']
+    worker.resume()                                           # 「续跑」：同一个资料夹，结果还在，接着做
     wait(worker, lambda: worker.state == 'done')
+    assert worker.tab.eval("localStorage.getItem('dups')") is None
+
+
+def test_resume_with_browser_closed_opens_and_runs(worker):
+    wait(worker, lambda: worker.state == 'running')
+    worker.tab.proc.kill()
+    wait(worker, lambda: worker.state == 'paused' and worker.tab is None)
+    worker.resume()                                           # 浏览器关着直接点「续跑」：先打开，就绪后接着跑
+    wait(worker, lambda: worker.state == 'done')
+
+
+def test_seed_restores_saved_progress(tmp_path):
+    # 浏览器里的存储没了（新资料夹 / 换浏览器）：用软件里存的进度先写回去，已做的不重做
+    seed = "localStorage.setItem('fake_res', JSON.stringify({2: {r: 2, status: 'ok'}, 3: {r: 3, status: 'exists'}}))"
+    w = runner.Worker(6, FAKE, 'window.__a.start({});', next(iter(BR.values())), tmp_path / 'u', cdp.free_port(), PAGE, tick=0.2, headless=True,
+                      armed=False, seed=seed)
+    w.start()
+    try:
+        wait(w, lambda: w.state == 'ready')
+        assert w.prog['done'] == 2
+    finally:
+        w.stop()
+        w.close_browser()
+
+
+def test_restored_paused_stays_paused(tmp_path):
+    # 关软件 = 全部暂停；再打开（连回还开着的浏览器）也不自己跑
+    w = runner.Worker(7, FAKE, 'window.__a.start({});', next(iter(BR.values())), tmp_path / 'v', cdp.free_port(), PAGE, tick=0.2, headless=True, paused=True)
+    w.start()
+    try:
+        wait(w, lambda: w.prog and w.state == 'paused')
+        time.sleep(1)
+        assert w.prog['done'] == 0 and 'start' not in [e for _, e, _ in w.log]
+    finally:
+        w.stop()
+        w.close_browser()
 
 
 def test_login_page(tmp_path):
@@ -114,7 +155,7 @@ def test_attach_only_does_not_launch(tmp_path):
     w = runner.Worker(4, FAKE, 'window.__a.start({});', next(iter(BR.values())), tmp_path / 's', cdp.free_port(), PAGE, tick=0.2, launch=False)
     w.start()
     try:
-        wait(w, lambda: w.state == 'disconnected', 5)
+        wait(w, lambda: w.state == 'paused', 5)
         assert w.tab is None and 'open' not in [e for _, e, _ in w.log]
     finally:
         w.stop()
@@ -132,6 +173,25 @@ def test_open_only_waits_for_go(tmp_path):
         w.go()
         wait(w, lambda: w.state == 'done')
         assert w.prog['done'] == 5 and w.armed
+    finally:
+        w.stop()
+        w.close_browser()
+
+
+def test_real_template_seed(tmp_path):
+    # 真脚本 + core.seed_js：软件里存的结果写回浏览器，注入后进度里就有；浏览器里已有的不被覆盖
+    import afast_core as core
+    recs = [{'r': r, 'lote': 1, 'reg': '00000' + str(r), 'nome': 'X', 'aus': '004', 'ini': '2026-11-01', 'fim': '2026-11-01', 'dias': 1, 'cid': ''} for r in (2, 3, 4)]
+    saved = json.dumps({'results': {'2': {'r': 2, 'status': 'ok', 'det': 'from app', 't': ''}, '3': {'r': 3, 'status': 'fail', 'det': 'from app', 't': ''}}, 'check': {}})
+    pre = "localStorage.setItem('afast_results_w8', JSON.stringify({3: {r: 3, status: 'ok', det: 'in browser', t: ''}}))"
+    w = runner.Worker(8, core.build_script(recs, 'pt', ns='_w8'), 'window.__a.start({});', next(iter(BR.values())), tmp_path / 'w', cdp.free_port(), PAGE,
+                      tick=0.3, headless=True, seed=pre + ';' + core.seed_js(saved, '_w8'))
+    w.start()
+    try:
+        wait(w, lambda: 'inject' in [e for _, e, _ in w.log])
+        p = w.tab.eval('window.__a.progress()')
+        got = json.loads(p['json'])['results']
+        assert p['done'] == 2 and got['2']['det'] == 'from app' and got['3']['det'] == 'in browser'
     finally:
         w.stop()
         w.close_browser()
