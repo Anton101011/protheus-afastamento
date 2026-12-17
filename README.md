@@ -13,7 +13,7 @@ Lança os afastamentos de uma planilha no Protheus "Leave File": a ferramenta ge
 4. **CID** (Int.Cod.Des.): empty → skip; otherwise F3 → Standard Query ICD → search → first row → OK
 5. **Confirm** → "Success record changed" → Close
 
-On an error the record is marked failed, the maintenance page is closed without saving and the run continues; dates that overlap an existing leave are skipped (⚠ overlap). Popups are handled too (Close/OK; "changes not saved" → Exit page, never Save), so the run goes on; it only stops if it cannot get back to the main page after 4 tries. A read-only **check** mode re-opens each record and compares days / end date / CID and flags duplicates.
+On an error the record is marked failed, the maintenance page is closed without saving and the run continues; dates that overlap an existing leave are skipped (⚠ overlap). Popups are handled too (Close/OK; "changes not saved" → Exit page, never Save), so the run goes on; it only stops if it cannot get back to the main page after 4 tries. At the end, transient failures (Confirm with no answer, a cell read back wrong) get **one automatic retry**; popup, row-choice and CID failures are not retried. A read-only **check** mode re-opens each record and compares days / end date / CID and flags duplicates.
 
 ## Input · 输入 · Entrada
 
@@ -23,7 +23,15 @@ Excel sheet `Lançamentos` with columns `Lote, Matrícula, Colaborador, Código 
 
 1. `ProtheusAfastamento.exe` (or `python app.pyw`) → choose the Excel → choose range / mode → **Copy script**
 2. Protheus → Leave File main page → F12 → Console → paste → Enter → click an empty spot on the page (it needs focus)
-3. Console: `copy(__a.json())` → tool: **Paste** → **Write to Excel** → `<name>_resultado.xlsx` (sheet `Execução` + 4 status columns in `Lançamentos`; the original file is untouched)
+3. Console: `copy(__a.json())` → tool: **Paste & add** (once per window) → **Write to Excel** → `<name>_resultado.xlsx` (the original file is untouched):
+   - `Revisão manual` (first sheet): records that need a person, with the reason and suggested action (中文 · Português)
+   - `Resultado resumo`: counts per lote
+   - `Lançamentos`: 4 result columns (+ 4 Portuguese columns when the tool is not in Portuguese), green = ok, red = look, yellow = mismatch
+   - `Execução`: one row per processed record
+
+### Several browser windows · 多窗口 · Várias janelas
+
+Set **Browser windows in parallel** to 2–6. The list is split by person (one employee is never in two parts), each part gets its own script and its own localStorage key (`afast_results_w1`, `_w2`…), so windows never overwrite each other. Paste one part per Chrome window (each logged in, focus emulation on), then add each window's `copy(__a.json())` to the tool and write back once. Check mode on a fresh window checks every record (`check({all: true})`).
 
 ### Keep it running · 保持运行 · Manter rodando
 
@@ -55,9 +63,9 @@ CLI: `python build.py <xlsx> <out.js> [zh|en|pt]`
 ## Build & test
 
 ```
-pip install -r requirements.txt   # openpyxl (+ pyinstaller to build the exe)
+pip install -r requirements.txt   # openpyxl, ttkbootstrap (+ pyinstaller to build the exe)
 python -m pytest tests -q      # fake data only
-node tests/test_js.mjs
+node tests/test_js.mjs && node tests/test_overlap.mjs && node tests/test_ns.mjs
 python build_exe.py            # → dist/ProtheusAfastamento.exe ; check: ProtheusAfastamento.exe --selftest <xlsx> <dir>
 ```
 

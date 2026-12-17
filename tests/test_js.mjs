@@ -9,7 +9,7 @@ for (const lang of ['zh', 'en', 'pt']) {
   globalThis.window = {};
   globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
   const realLog = console.log; console.log = (...a) => logs.push(a.join(' '));
-  const js = tpl.replace('/*__DATA__*/[]', JSON.stringify([{ r: 2, lote: 1, reg: '000101', nome: 'A', aus: '004', ini: '2026-11-28', fim: '2026-12-01', dias: 4, cid: '' }]))
+  const js = tpl.replace('/*__DATA__*/[]', JSON.stringify([{ r: 2, lote: 1, reg: '000101', nome: 'A', aus: '004', ini: '2026-11-28', fim: '2026-12-01', dias: 4, cid: '' }, { r: 3, lote: 1, reg: '000102', nome: 'B', aus: '004', ini: '2026-11-20', fim: '2026-11-20', dias: 1, cid: '' }]))
     .replace('/*__LANG__*/zh', lang);
   new Function(js)();
   console.log = realLog;

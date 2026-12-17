@@ -115,3 +115,71 @@ def test_overlap_label(xlsx):
     ws = openpyxl.load_workbook(out)['Lançamentos']
     head = [c.value for c in ws[1]]
     assert ws.cell(2, head.index('Resultado TOTVS') + 1).fill.fgColor.rgb.endswith('FFF2CC')
+
+
+# ---------- v7 ----------
+def _rec(r, reg):
+    return {'r': r, 'lote': 1, 'reg': reg, 'nome': 'X', 'aus': '004', 'ini': '2026-11-01', 'fim': '2026-11-01', 'dias': 1, 'cid': ''}
+
+
+def test_split_parts_keeps_person_together():
+    regs = ['000001', '000002', '000002', '000002', '000003', '000004', '000004', '000005']
+    d = [_rec(i + 2, g) for i, g in enumerate(regs)]
+    parts = core.split_parts(d, 3)
+    assert sum(len(p) for p in parts) == len(d) and [x for p in parts for x in p] == d     # 不丢不重、顺序不变
+    for a, b in zip(parts, parts[1:]):
+        assert a[-1]['reg'] != b[0]['reg']                                                 # 同一个人不拆开
+    assert core.split_parts(d, 1) == [d] and len(core.split_parts(d, 99)) <= len(d)
+    assert core.split_parts([_rec(2, '1'), _rec(3, '1'), _rec(4, '1')], 2) == [[_rec(2, '1'), _rec(3, '1'), _rec(4, '1')]]
+
+
+def test_build_script_ns(xlsx, tmp_path):
+    d = core.read_xlsx(xlsx)
+    js = core.build_script(d, 'zh', '', ns='_w2')
+    assert "const NS = '_w2'" in js and '/*__NS__*/' not in js
+    assert "const NS = ''" in core.build_script(d, 'zh')
+    with pytest.raises(AssertionError):
+        core.build_script(d, 'zh', '', ns="x'; alert(1)//")
+    f = tmp_path / 'a.js'
+    f.write_text(js, encoding='utf-8')
+    subprocess.run(['node', '--check', str(f)], check=True)
+
+
+def test_parse_merge_and_stale_check():
+    a = json.dumps({'results': {'2': {'status': 'fail', 'det': 'x', 't': '16/12/2026, 10:00:00'}},
+                    'check': {'2': {'st': 'missing', 'det': 'none', 't': '16/12/2026, 11:00:00'}}})
+    b = json.dumps({'results': {'2': {'status': 'ok', 'det': 'y', 't': '16/12/2026, 12:00:00'}, '3': {'status': 'ok', 'det': 'z', 't': ''}},
+                    'check': {'3': {'st': 'ok', 'det': 'fine', 't': '16/12/2026, 13:00:00'}}})
+    res, chk = core.parse_results([a, b])
+    assert res[2]['status'] == 'ok' and 2 not in chk          # 核对之后重跑成功 → 旧核对作废
+    assert chk[3]['st'] == 'ok'
+    res, chk = core.parse_results(a)
+    assert chk[2]['st'] == 'missing'                          # 核对更晚 → 保留
+
+
+def test_to_pt_and_advice():
+    assert core.to_pt('系统已有 004 11/28/2026（Sequence 036），没新增') == 'Já existia no sistema: 004 11/28/2026 (Sequence 036), nada incluído'
+    assert core.to_pt('Seq 001, 11/21/2026, 2 天 → 11/22/2026') == 'Seq 001, 11/21/2026, 2 dias → 11/22/2026'
+    assert core.to_pt('already English') == 'already English'
+    assert 'RH' in core.advice('CID U109 直接输入也没成功')[0]
+    assert 'demissão' in core.advice('Unable to register leave with date later than employee dismissal')[1]
+
+
+def test_writeback_v7_sheets(xlsx):
+    t1 = json.dumps({'results': {'2': {'status': 'ok', 'det': 'Seq 001, 11/28/2026, 4 天 → 12/01/2026', 't': ''}}})
+    t2 = json.dumps({'results': {'3': {'status': 'overlap', 'det': '和已有记录 Seq 001（004 11/20/2026~11/21/2026）日期重叠，没新增', 't': ''},
+                                 '5': {'status': 'fail', 'det': 'CID B301 直接输入也没成功: ', 't': ''}}})
+    out, stats = core.writeback(xlsx, [t1, t2], 'zh')
+    wb = openpyxl.load_workbook(out)
+    assert wb.sheetnames[:2] == ['Revisão manual', 'Resultado resumo']
+    ws = wb['Lançamentos']; head = [c.value for c in ws[1]]
+    assert ws.cell(2, head.index('Resultado TOTVS (PT)') + 1).value == '✅ Lançado'
+    assert ws.cell(2, head.index('Detalhe TOTVS (PT)') + 1).value == 'Seq 001, 11/28/2026, 4 dias → 12/01/2026'
+    rv = list(wb['Revisão manual'].iter_rows(min_row=2, values_only=True))
+    assert [r[0] for r in rv] == [3, 5]
+    assert 'Sobrepõe' in rv[0][9] and 'RH' in rv[1][10]
+    sm = list(wb['Resultado resumo'].iter_rows(values_only=True))
+    assert sm[-1] == ('Total', 3, 1, 0, 1, 1, 0, 2)
+    # 葡语界面不重复加葡语列
+    out2, _ = core.writeback(xlsx, [t1, t2], 'pt', xlsx.with_name('pt.xlsx'))
+    assert not any(str(c.value).endswith('(PT)') for c in openpyxl.load_workbook(out2)['Lançamentos'][1])

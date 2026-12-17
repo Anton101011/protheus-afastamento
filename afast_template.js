@@ -1,4 +1,4 @@
-// Protheus Leave File (Afastamentos) — auto-fill  v6.7   ·  中文 / English / Português
+// Protheus Leave File (Afastamentos) — auto-fill  v7.0   ·  中文 / English / Português
 // 每条记录 · Each record · Cada registro:
 //   搜工号 search → 绿色行 green row → Maintenance → 防重复 no duplicates → 新增一行 new row → Absence Code
 //   → Leave Dt. (closed period → Yes) → Days No. (End Leav.Dt. = Excel Data Fim) → CID (F3 → ICD → 1st row → OK) → Confirm
@@ -503,7 +503,9 @@
   const CK = { ok: T('✅ 已录', '✅ Recorded', '✅ Lançado'), missing: T('❌ 没录', '❌ Missing', '❌ Não lançado'), diff: T('⚠ 不一致', '⚠ Mismatch', '⚠ Divergente'),
     notfound: T('❓ 查不到', '❓ Not found', '❓ Não encontrado'), error: T('❓ 出错', '❓ Error', '❓ Erro') };
   const OLD = { '成功': 'ok', '已存在': 'exists', '失败': 'fail', '✅已录': 'ok', '❌没录': 'missing', '⚠不一致': 'diff', '❓查不到': 'notfound', '❓出错': 'error' };
-  const STORE = 'afast_results', CSTORE = 'afast_check';
+  // 多窗口同时跑：每个窗口的脚本用自己的存储名（桌面工具生成时填 NS），互不覆盖
+  const NS = '/*__NS__*/'.replace(/^\/\*__NS__\*\//, '');
+  const STORE = 'afast_results' + NS, CSTORE = 'afast_check' + NS;
   const loadS = (k) => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; } };
   const results = loadS(STORE), cres = loadS(CSTORE);
   for (const v of Object.values(results)) v.status = OLD[v.status] || v.status;
@@ -548,8 +550,14 @@
     if (!todo.length || !(await focus())) return;
     ctl.running = true; ctl.stopping = false;
     let n = 0; const t0 = Date.now();
+    // 偶发失败（Confirm 没反应、回读不对…）最后自动再试一次；弹窗提示 / 选行 / CID 这类每次都一样的不重试
+    const again = (d) => results[d.r]?.status === 'fail' && !/Help:|br_|CID/.test(results[d.r].det || '');
     try {
-      for (const d of todo) {
+      for (const [round, list2] of [[1, todo], [2, null]]) {
+        const items = list2 || todo.filter(again);
+        if (round === 2) { if (ctl.stopping || n >= limit || !items.length) break;
+          L(T(`第二轮：${items.length} 条偶发失败再试一次`, `round 2: retrying ${items.length} transient failures`, `2ª rodada: tentando de novo ${items.length} falhas ocasionais`)); }
+      for (const d of items) {
         if (ctl.stopping || n >= limit) break;
         await keepFocus();
         const t1 = Date.now();
@@ -567,21 +575,23 @@
             L(T('⛔ 维护页还开着，整体停止。请看页面处理（不保存就点 Close），再运行 __a.start() 会从这条继续',
               '⛔ maintenance page still open, stopped. Handle it (Close without saving), then __a.start() resumes here',
               '⛔ a manutenção ainda está aberta, parado. Resolva (Close sem salvar) e rode __a.start() para continuar daqui'));
-            break;
+            ctl.stopping = true; break;
           }
         }
         results[d.r] = { r: d.r, reg: d.reg, nome: d.nome, status: st, det, t: now() }; save();
-        n++;
+        if (round === 1) n++;
         L(`  ${ST[st]}: ${det} (${Math.round((Date.now() - t1) / 1000)} s)`);
       }
-    } finally { ctl.running = false; }
+      }
+    } finally { ctl.running = false; ctl.stopping = false; }
     L(T(`结束：本次处理 ${n} 条，用时 ${Math.round((Date.now() - t0) / 1000)} 秒`, `finished: ${n} processed in ${Math.round((Date.now() - t0) / 1000)} s`, `fim: ${n} processados em ${Math.round((Date.now() - t0) / 1000)} s`));
     summary();
   }
   function summary() {
-    const c = {}; for (const v of Object.values(results)) c[ST[v.status] || v.status] = (c[ST[v.status] || v.status] || 0) + 1;
+    const mine = DATA.map((d) => results[d.r]).filter(Boolean);   // 只算这份脚本的行（同一浏览器里别的批次不混进来）
+    const c = {}; for (const v of mine) c[ST[v.status] || v.status] = (c[ST[v.status] || v.status] || 0) + 1;
     L(T(`累计结果（共 ${DATA.length} 条）：`, `totals (${DATA.length} records):`, `totais (${DATA.length} registros):`), JSON.stringify(c));
-    const bad = Object.values(results).filter((v) => !['ok', 'exists'].includes(v.status));
+    const bad = mine.filter((v) => !['ok', 'exists'].includes(v.status));
     if (bad.length) L(T('需要人工看：', 'needs a look:', 'verificar:') + '\n' + bad.map((v) => `  ${T('第', 'row', 'linha')} ${v.r} ${v.reg} ${v.nome}: ${v.det}`).join('\n'));
     return c;
   }
@@ -591,7 +601,8 @@
     return lines.join('\n');
   }
   // 给桌面工具反写 Excel 用 · for the desktop tool · para a ferramenta gravar no Excel
-  const json = () => JSON.stringify({ tool: 'protheus-afastamento', v: 6, results, check: cres });
+  const json = () => { const own = (o) => Object.fromEntries(DATA.filter((d) => o[d.r]).map((d) => [d.r, o[d.r]]));
+    return JSON.stringify({ tool: 'protheus-afastamento', v: 7, ns: NS, results: own(results), check: own(cres) }); };
   async function check({ rows, lote, from, to, limit = Infinity, all = false } = {}) {
     if (ctl.running) return L(T('已经在运行', 'already running', 'já está rodando'));
     let list = pick({ rows, lote, from, to });
@@ -607,7 +618,7 @@
         try { [st, det] = await checkOne(d); }
         catch (e) {
           st = 'error'; det = e.message || String(e); if (!(e instanceof Stop)) console.error(e);
-          if (P.phase === 'maint') { cres[d.r] = { st, det, t: now() }; csave(); L(`  ⛔ ${det}`); L(T('⛔ 维护页还开着，停止。请手动 Close 后再运行', '⛔ maintenance page still open, stopped. Close it manually, then run again', '⛔ manutenção aberta, parado. Feche manualmente e rode de novo')); break; }
+          if (P.phase === 'maint' && !(await bailOut())) { cres[d.r] = { st, det, t: now() }; csave(); L(`  ⛔ ${det}`); L(T('⛔ 维护页还开着，停止。请手动 Close 后再运行', '⛔ maintenance page still open, stopped. Close it manually, then run again', '⛔ manutenção aberta, parado. Feche manualmente e rode de novo')); break; }
         }
         cres[d.r] = { st, det, t: now() }; csave(); n++;
         L(`  ${CK[st]} ${T('第', 'row', 'linha')} ${d.r} ${d.reg} ${d.nome}: ${det}`);
@@ -623,6 +634,6 @@
   if (prev?.running) { window.__a.stop(); L(T('⚠ 上一份脚本还在运行，已让它停下。等它停了（看到「结束」）再运行；最好先按 F5 刷新再粘贴一次。', '⚠ a previous copy is still running and was told to stop. Wait for it to finish (or press F5 and paste once).', '⚠ uma cópia anterior ainda está rodando e recebeu ordem de parar. Espere terminar (ou aperte F5 e cole uma vez só).')); }
   window.__a = { ctl, check, start, stop: () => { ctl.stopping = true; L(T('收到停止指令，当前这条做完后停', 'stop requested: stopping after the current record', 'parada pedida: para após o registro atual')); }, summary, report, json,
     clear: () => { for (const k in results) delete results[k]; save(); L(T('结果记录已清空', 'results cleared', 'resultados apagados')); }, results };
-  L(T(`v6.7 已加载：${DATA.length} 条记录。`, `v6.7 loaded: ${DATA.length} records.`, `v6.7 carregado: ${DATA.length} registros.`));
+  L(T(`v7.0 已加载：${DATA.length} 条记录。`, `v7.0 loaded: ${DATA.length} records.`, `v7.0 carregado: ${DATA.length} registros.`));
   /*__AUTORUN__*/
 })();
