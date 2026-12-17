@@ -69,6 +69,7 @@ python -m pytest tests -q      # fake data only; test_cdp / test_runner start a 
 for t in tests/*.mjs; do node $t; done
 python build_exe.py            # → dist/ProtheusAfastamento.exe ; check: ProtheusAfastamento.exe --selftest <xlsx> <dir>
 # optional: put your Protheus login URL in default_url.txt (git-ignored) and the built exe opens it in new browser windows
+python manual/make.py          # → manual/out/manual_{zh,en,pt}.html (single-file user manuals, opened by the ? Manual button)
 ```
 
 Never commit real employee data: generated scripts, spreadsheets and probes are git-ignored.

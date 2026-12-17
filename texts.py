@@ -1,5 +1,6 @@
 """界面文案 · UI text · Textos — key → (中文, English, Português)"""
 TX = {
+    'help': ('手册', 'Manual', 'Manual'),
     'title': ('Protheus 请假录入', 'Protheus Leave File', 'Afastamentos Protheus'),
     'sub': ('自动驾驶 · 后台运行 · 断点续跑', 'Autopilot · background · auto-resume', 'Piloto automático · segundo plano · retomada'),
     'steps': ('① 选 Excel   ② 点「打开浏览器」，在弹出的窗口里用 English 登录并打开 Leave File   ③ 卡片变「已就绪」后点「开始」   ④ 汇总 Excel 自动保存',

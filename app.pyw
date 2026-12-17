@@ -122,6 +122,7 @@ class App:
         rt.pack(side='right', padx=22)
         tb.Button(rt, text='💬  ' + self.t('ai_t'), bootstyle='primary' if self.ai_open else 'primary-outline', command=self.toggle_ai).pack(side='right')
         tb.Button(rt, text='⚙', bootstyle='secondary-outline', width=3, command=self.settings).pack(side='right', padx=8)
+        tb.Button(rt, text='?  ' + self.t('help'), bootstyle='secondary-outline', command=self.help).pack(side='right')
         lang = tk.StringVar(value=self.cfg['lang'])
         self.seg(rt, lang, [(v, k[:2] if v != 'zh' else '中') for k, v in LANGS.items()], lambda: self.set_lang(lang.get())).pack(side='right', padx=8)
 
@@ -580,6 +581,15 @@ class App:
             except Exception as e:
                 self.q.put((i, ('err', str(e))))
         threading.Thread(target=job, daemon=True).start()
+
+    def help(self):
+        """按当前语言打开 HTML 使用手册（打包在 exe 里）。"""
+        name = f"manual_{self.cfg['lang']}.html"
+        f = next((d / name for d in (RES / 'manual', RES / 'manual' / 'out') if (d / name).exists()), RES / 'manual' / name)   # exe 里 / 源码里
+        if f.exists():
+            os.startfile(f)
+        else:
+            messagebox.showwarning(self.t('title'), str(f))
 
     def settings(self):
         w = tb.Toplevel(self.root)
