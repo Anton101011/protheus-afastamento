@@ -325,5 +325,7 @@ if __name__ == '__main__':
         selftest(sys.argv[2], sys.argv[3])
     else:
         root = tk.Tk()
+        try: root.iconbitmap(str(Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'icon.ico'))
+        except tk.TclError: pass
         App(root)
         root.mainloop()
